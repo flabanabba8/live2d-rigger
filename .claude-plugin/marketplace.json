@@ -1,0 +1,14 @@
+{
+  "name": "live2d-rigger",
+  "owner": {
+    "name": "Live2D Rigger contributors"
+  },
+  "plugins": [
+    {
+      "name": "live2d-rigger",
+      "source": "./",
+      "description": "Create, open, adjust and review Live2D characters with a real Cubism Core viewer and the Umamo toolchain."
+    }
+  ],
+  "description": "Live2D Rigger: create, open, adjust and review Live2D characters from Claude Code."
+}

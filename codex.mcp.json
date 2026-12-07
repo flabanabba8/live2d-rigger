@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "live2d-rigger": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/server.py"
+      ]
+    }
+  }
+}
