@@ -21,7 +21,10 @@ move here. Coral Idol is the published example; the male orc may be published to
    - Coral Idol = accepted coral squid v44 (MOC 789105f9..., workspace
      `verification/rebuild46/baseline44`), built with Umamo commit bb482b16. Not the v46 candidate.
    - Orc = accepted v0.57 (MOC 2d80c92d...), small enough (about 15 MB) for a release asset too.
-   - Open questions for the owner: licence for the art; when to upload (about 200-370 MB).
+   - Licence: CC0 1.0 (owner, 2026-12-07). The art was generated with OpenAI's GPT Image; say so in
+     each README. Packages are built and Core-checked locally (Coral Idol zip with runtime model,
+     orc zip with runtime, editable cmo3 and source art); upload waits for the owner's go-ahead.
+     Coral's editable cmo3 (340 MB) is left out.
    - The catalog description says no sample model is bundled: still true for release assets, but
      mention where the examples are.
 4. Umamo: the workspace builds against commit bb482b16 (2026-09-30); the plugin targets the 0.5.0
