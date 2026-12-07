@@ -21,7 +21,7 @@ move here. Coral Idol is the published example; the male orc may be published to
    - Coral Idol = accepted coral squid v44 (MOC 789105f9..., workspace
      `verification/rebuild46/baseline44`), built with Umamo commit bb482b16. Not the v46 candidate.
    - Orc = accepted v0.57 (MOC 2d80c92d...), small enough (about 15 MB) for a release asset too.
-   - Open questions for the owner: licence for the art; OK to upload about 200-370 MB over the
+   - Open questions for the owner: licence for the art; when to upload (about 200-370 MB).
    - The catalog description says no sample model is bundled: still true for release assets, but
      mention where the examples are.
 4. Umamo: the workspace builds against commit bb482b16 (2026-09-30); the plugin targets the 0.5.0
