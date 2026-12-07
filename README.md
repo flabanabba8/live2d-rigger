@@ -17,13 +17,13 @@ hermes plugins enable live2d-rigger
 
 The same tools run in other harnesses through a local MCP server (`server.py`, stdio, Python 3.11+). It runs no LLM of its own: your harness's model does the reasoning.
 
-| Harness | Install |
-|---|---|
-| Claude Code | `/plugin marketplace add flabanabba8/live2d-rigger`, then `/plugin install live2d-rigger@live2d-rigger`. To try a local copy: `claude --plugin-dir /path/to/live2d-rigger`. |
-| Codex | Plugin manifest in `.codex-plugin/` and `plugin.json`. Add the marketplace with `codex plugin marketplace add flabanabba8/live2d-rigger`, or add only the tools: `codex mcp add live2d-rigger -- python3 /path/to/live2d-rigger/server.py`. |
-| Pi | `pi install /path/to/live2d-rigger` (Pi package: the extension starts the MCP server, the package provides the skill). Set `LIVE2D_PYTHON` if your Python is not `python3`. |
-| Gemini CLI | `gemini extensions install https://github.com/flabanabba8/live2d-rigger` (`gemini-extension.json`; the skill is in `skills/`). |
-| OpenCode and other MCP clients | `opencode mcp add live2d-rigger -- python3 /path/to/live2d-rigger/server.py`, and copy `skills/live2d-rigger/SKILL.md` into a skills folder the client reads (for example `.agents/skills/live2d-rigger/`). |
+| Harness | Install | Tested |
+|---|---|---|
+| Claude Code | `/plugin marketplace add flabanabba8/live2d-rigger`, then `/plugin install live2d-rigger@live2d-rigger`. To try a local copy: `claude --plugin-dir /path/to/live2d-rigger`. | `claude plugin validate --strict` passes; `--plugin-dir` loads the server. No live session yet. |
+| Codex | Plugin manifest in `.codex-plugin/` and `plugin.json`. Add the marketplace with `codex plugin marketplace add flabanabba8/live2d-rigger`, or add only the tools: `codex mcp add live2d-rigger -- python3 /path/to/live2d-rigger/server.py`. | Yes: marketplace add, plugin install and `codex mcp list` (stdio server registered, 26 tools answer). No live session yet. |
+| Pi | `pi install /path/to/live2d-rigger` (Pi package: the extension starts the MCP server, the package provides the skill). Set `LIVE2D_PYTHON` if your Python is not `python3`. | Checked against Pi 1.7.0's own docs (`pi.registerMcpServer`, `pi.skills`); not installed or run. |
+| Gemini CLI | `gemini extensions install https://github.com/flabanabba8/live2d-rigger` (`gemini-extension.json`; the skill is in `skills/`). | No: Gemini CLI is not installed here. Manifest follows Google's extension reference. |
+| OpenCode and other MCP clients | `opencode mcp add live2d-rigger -- python3 /path/to/live2d-rigger/server.py`, and copy `skills/live2d-rigger/SKILL.md` into a skills folder the client reads (for example `.agents/skills/live2d-rigger/`). | No. |
 
 Outside Hermes, settings come from environment variables (`LIVE2D_JAVA`, `LIVE2D_UMAMO_CLASSPATH_FILE`, `LIVE2D_VIEWER_DIR`, `LIVE2D_RENDER_PYTHON`, `LIVE2D_AUTHORING_COMMAND`, `LIVE2D_MOTION_COMMAND`) or `server.py --settings file.json`, never from tool arguments, so the model still cannot change them. Data is kept in `LIVE2D_DATA_DIR` (default `~/.local/share/live2d-rigger`). Tools that edit images need Pillow and NumPy in that Python.
 
