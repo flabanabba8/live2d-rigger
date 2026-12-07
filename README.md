@@ -86,6 +86,25 @@ Set by you in the plugin settings; the model cannot change them.
 | `authoring_command` | Optional: your own trusted build command, with `{project}` and `{output}` |
 | `motion_command` | Optional: your own trusted motion renderer |
 
+## Command-line toolkit (`l2d`)
+
+For people rigging several models from Kotlin sources. Put each model in `characters/<name>/` with a
+`character.json` (fields documented in `l2d/characters.py`), then from that project folder:
+
+```
+PYTHONPATH=/path/to/live2d-rigger python -m l2d list
+PYTHONPATH=/path/to/live2d-rigger python -m l2d toolchain --detect
+PYTHONPATH=/path/to/live2d-rigger python -m l2d shadow NAME
+```
+
+`build` compiles and runs the rig and records input and output hashes; `shadow` builds a scratch copy
+and compares it with the live files byte for byte; `accepted` checks the bytes a person accepted are
+unchanged; `inspect`, `domains` and `render` load the model in your Cubism Core through `corebridge.py`
+(set `LIVE2D_VIEWER_DIR` to your Cubism SDK web sample folder). Nothing is downloaded: the JDK,
+Kotlin jars and Umamo checkout are found locally or set with `LIVE2D_JAVA`, `LIVE2D_UMAMO_DIR`,
+`LIVE2D_UMAMO_COMPILER_CLASSPATH` and `LIVE2D_UMAMO_RUNTIME_CLASSPATH`. Settings and scratch go in
+`<project>/.l2d/`; keep that out of git.
+
 ## Licence and disclosure
 
 GPL-3.0-or-later. Umamo is a separate GPL-3.0 project. The thumbnail contains character artwork; no character model, layers or textures are bundled. If you pick a hosted image service, your prompts and reference images are sent to that service. This plugin was made with AI assistance.

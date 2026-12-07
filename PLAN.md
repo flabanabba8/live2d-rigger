@@ -1,0 +1,36 @@
+# Plan: one public live2d-rigger project
+
+Decided 2026-12-07 by the owner: this plugin repository is the public project that other people use to
+rig Live2D models. The private model workspace keeps only character work in progress; reusable tools
+move here. Coral Idol is the published example; the male orc may be published too, art included.
+
+## Done
+
+1. The `l2d` toolkit (build, rebuild-and-compare, acceptance check, Core inspect/domains/render) moved
+   here from the workspace. It works on any project folder with `characters/<name>/character.json`;
+   paths come from `LIVE2D_PROJECT`, `LIVE2D_VIEWER_DIR`, `LIVE2D_UMAMO_DIR` and `<project>/.l2d/`.
+   The workspace keeps a redirect so its commands still work.
+
+## Next, in order
+
+2. Move the playbook and the general wiki pages (source-separation gate, measure-first method,
+   Hiyori-style complete parts) into `llmwiki/`, without personal or machine notes.
+3. Publish the examples as GitHub Release assets, not in the git tree: Hermes installs clone the
+   pinned commit, `CoralIdol.moc3` is 339 MB (183 MB compressed) and GitHub refuses files over
+   100 MB. In the tree: a short `examples/README.md` with checksums and the licence.
+   - Coral Idol = accepted coral squid v44 (MOC 789105f9..., workspace
+     `verification/rebuild46/baseline44`), built with Umamo commit bb482b16. Not the v46 candidate.
+   - Orc = accepted v0.57 (MOC 2d80c92d...), small enough (about 15 MB) for a release asset too.
+   - Open questions for the owner: licence for the art; OK to upload about 200-370 MB over the
+   - The catalog description says no sample model is bundled: still true for release assets, but
+     mention where the examples are.
+4. Umamo: the workspace builds against commit bb482b16 (2026-09-30); the plugin targets the 0.5.0
+   release; 0.6.0 came out 2026-12-03. Port the rig sources in a copy, keep bb482b16 as the workspace
+   pin until the port is proven. Gate: byte-identical `.moc3`, else Core vertex/render comparison and
+   the owner's visual review, labelled unaccepted until then.
+5. Remaining workspace migrations, made generic here: visual regression, scripted review video,
+   data-driven sidecars, a shared Playwright Core harness, per-character camera presets.
+6. Each public push: no Cubism Core or framework files, no Live2D sample files, no home paths or
+   email, no VTS scripts or private notes. Re-run `claude plugin validate --strict`,
+   `hermes plugins validate`, `../tools/check-plugin-workflows.py`, bump the version, and open a
+   catalog pin-bump PR (NousResearch/hermes-agent, `plugin-catalog/live2d-rigger.yaml`) when asked.

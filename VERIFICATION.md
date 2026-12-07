@@ -1,5 +1,6 @@
 # Verification
 
+- 0.8.0 (2026-12-07): the `l2d` command-line toolkit moved in from the author's model workspace (build, shadow rebuild-and-compare, accepted-bytes check, Core inspect/domains/render through `corebridge.py`). New tests `tests/test_l2d.py` and `tests/test_l2d_accepted.py` use throwaway projects. In the author's workspace, running through this copy, all four models (two accepted) rebuild byte for byte and both acceptance checks pass. `claude plugin validate --strict`, `hermes plugins validate` and `tools/check-plugin-workflows.py` pass. `PLAN.md` records the next steps.
 - 2026-11-14: the `requires_hermes` floor in `plugin.yaml` is now `>=0.22.3`, matching the catalog entry (catalog rule 14). No code changed; validation was re-run on the commit.
 
 - Mixed-case protected-directory fixtures passed on Linux and native Windows; no real credentials were used. This is not a full platform or publication audit.
