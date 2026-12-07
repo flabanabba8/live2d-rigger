@@ -23,7 +23,8 @@ move here. Coral Idol is the published example; the male orc may be published to
    - Orc = accepted v0.57 (MOC 2d80c92d...), small enough (about 15 MB) for a release asset too.
    - Licence: CC0 1.0 (owner, 2026-12-07). The art was generated with OpenAI's GPT Image; say so in
      each README. Packages are built and Core-checked locally (Coral Idol zip with runtime model,
-     orc zip with runtime, editable cmo3 and source art); upload waits for the owner's go-ahead.
+     orc zip with runtime, editable cmo3 and source art). PENDING: owner said 2026-12-07 not to
+     upload yet (too big for the current connection); ask again later, do not upload unprompted.
      Coral's editable cmo3 (340 MB) is left out.
    - The catalog description says no sample model is bundled: still true for release assets, but
      mention where the examples are.
