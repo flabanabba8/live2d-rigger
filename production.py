@@ -337,6 +337,48 @@ class Production:
         return {'plan':str(target),'face':face,'head':[round(v,1) for v in head],'strength':result['strength'],'safe_strength':result['safe_strength'],'face_squeeze_at_corner':result['face_squeeze_at_corner'],
                 'parts':[{'name':q['name'],'depth':q['depth'],'centre_shift_at_full_turn':q['centre_shift_at_full_turn']} for q in result['parts']],'not_planned':result['not_planned'],
                 'notice':'A plan only: displacements for a grid of points per part at the nine AngleX/AngleY key poses, for an authored rig to use as warp or mesh keyforms. The built-in prototype rig does not apply it yet. Parts listed under not_planned had no recognisable name; body parts are left out on purpose.'}
+    def plan_blink(self,model_id,eye_white,closed_eye=None):
+        """Plan where the upper lid edge sits at each key of the eye-open parameter (eyes.py)."""
+        from . import eyes
+        p,data,canvas,parts=self._placed_parts(model_id);by_name={n:im for n,_r,im in parts}
+        missing=[n for n in(eye_white,closed_eye) if n and n not in by_name]
+        if missing or not eye_white:raise ValueError('Name the placed eye-white layer (and optionally a closed-eye layer); unknown: '+', '.join(missing))
+        result=eyes.lid_plan(by_name[eye_white],by_name.get(closed_eye))
+        folder=p/'checks';folder.mkdir(exist_ok=True);target=folder/('blink-plan-%s.json'%re.sub(r'[^A-Za-z0-9_-]','_',eye_white));save(target,result)
+        out={'plan':str(target),'eye_white':eye_white,'closes_onto':result['source'],'opening_pixels':result['opening_pixels'],'keys':list(result['upper']),
+             'notice':'A plan only: per-column heights of the upper lid edge at each eye-open key, for an authored rig. Nothing was rigged.'}
+        if closed_eye and 'closed-eye' not in result['source']:out['warning']='No dark lash curve was found in %s; the lid closes onto the lower edge of the eye white instead.'%closed_eye
+        if result['opening_pixels']<3:out['warning']='The closed line lies on the open lid (opening under 3 pixels): the closed-eye layer is probably an open lid, not a closed eye.'
+        return out
+    def plan_hair_physics(self,model_id,face=None):
+        """For each hair layer: does it hang below the head, how far, and a starting pendulum (hairplan.py)."""
+        from . import hairplan,quality
+        p,data,canvas,parts=self._placed_parts(model_id)
+        if face is None:
+            faces=[n for n,r,_i in parts if 'face' in quality._words(n,r) and not quality._words(n,r)&quality.NOT_FACE]
+            if not faces:raise ValueError('Name the face layer (face): no placed layer is named as the face')
+            face=faces[0]
+        by_name={n:im for n,_r,im in parts};fb=by_name[face].getbbox() if face in by_name else None
+        if not fb:raise ValueError('The face layer %s was not found or is empty'%face)
+        head=[fb[0],fb[1],fb[2]-fb[0],fb[3]-fb[1]];rows=[]
+        for name,role,image in parts:
+            words=quality._words(name,role)
+            if not words&quality.HAIR or not image.getbbox():continue
+            try:rows.append({'name':name,**hairplan.hanging(image,head,front=bool(words&{'bang','fringe','front','ahoge'}))})
+            except ValueError:continue
+        if not rows:raise ValueError('No placed layer is named as hair')
+        result={'face':face,'head_box':head,'hair':rows,'notice':'A plan only. Give physics to the layers marked swings, weighted from zero at the chin line; leave the rest to turn with the head. Frequencies are starting values to tune by eye in a rendered clip.'}
+        folder=p/'checks';folder.mkdir(exist_ok=True);save(folder/'hair-physics-plan.json',result);return result
+    def record_sheet_review(self,model_id,review):
+        """Record the main-session review of the parts sheet in a fixed form; the pass is decided here (critic.py)."""
+        from . import critic
+        p,data=self.load(model_id)
+        if not (p/'checks'/'parts-sheet.png').is_file():raise ValueError('Run live2d_check_parts with reference_path first and look at its sheet')
+        judged=critic.judge(review);folder=p/'checks'
+        logged=critic.log_misses(folder/'misses.jsonl',judged,{'model_id':model_id,'layers':len(data['layers'])})
+        record={**judged,'layers_sha256':{l['name']:l['sha256'] for l in data['layers']},'misses_logged':logged}
+        save(folder/'sheet-review.json',record);data['sheet_review']={'passed':judged['passed'],'issues':len(judged['issues'])};save(p/'model-project.json',data)
+        return {**record,'notice':'Recorded. The pass was decided from the scores and issues, not from any pass flag. Serious issues were added to checks/misses.jsonl: each is a candidate for a new pixel test.'}
     def set_canvas(self,model_id,width,height):
         p,data=self.load(model_id)
         if type(width) is not int or type(height) is not int or not 1<=width<=8192 or not 1<=height<=8192:raise ValueError('Canvas width and height must be integers from 1 to 8192')
@@ -689,6 +731,9 @@ TOOLS={
 'live2d_check_rig_shapes':('Check a built or opened model through the official Cubism Core for two defects a still picture hides: eye parts (iris, eye white) that still show with the eyes closed or mouth interior that shows with the mouth closed, counted in pixels from the render; and meshes that turn inside out at a parameter end or a head-angle corner. Also reports the largest stretch per pose. Parts are picked by drawable name and anything it could not check is listed. Findings are evidence to look at in a render; passing is not visual approval.',M,['model_id'],'check_shapes'),
 'live2d_lipsync_motion':('Write a motion in which the mouth follows a voice recording (uncompressed WAV, 2 to 60 seconds): opening follows loudness in the voice band, and mouth form goes wide or round from a rough vowel cue when the model has that parameter. It does not recognise words, so this is lip flap matched to the audio, not exact lip sync. The motion is added to the working copy, not set as idle.',{**M,'name':S,'audio_path':S,'open_parameter':S,'form_parameter':S,'strength':{'type':'number'},'note':S},['model_id','name','audio_path'],'lipsync_motion'),
 'live2d_plan_head_turn':('Plan a left/right and up/down head turn for the placed parts without building anything: the head is treated as a shallow dome, each part gets a depth from its name (bangs in front, back hair behind), and the plan gives where a grid of points on each part moves at the nine AngleX/AngleY key poses. It also measures how hard the full turn squeezes the face and lowers the strength if a limit is passed. Returns a summary and a JSON file for an authored rig to use as keyforms. It does not rig or change the model.',{**M,'face':S,'angle_x':{'type':'number'},'angle_y':{'type':'number'},'grid':{'type':'integer'},'strength':{'type':'number'}},['model_id'],'plan_head_turn'),
+'live2d_plan_blink':('Plan a blink for one eye without rigging anything: from the placed eye-white layer, and optionally a closed-eye drawing whose lash curve the lid should close onto, return where the upper lid edge sits per column at eye-open keys 0, 0.2, 0.5, 0.7 and 1. Saved as JSON for an authored rig. Warns when no lash curve is found.',{**M,'eye_white':S,'closed_eye':S},['model_id','eye_white'],'plan_blink'),
+'live2d_plan_hair_physics':('For every placed hair layer, measure whether it hangs below the head and how far, and suggest which layers should get physics (with a starting frequency, damping and segment count) and which should only turn with the head. Also reports hair not attached to the head. A plan only; no physics file is written.',{**M,'face':S},['model_id'],'plan_hair_physics'),
+'live2d_record_sheet_review':('Record your own review of the parts comparison sheet (after live2d_check_parts with a reference, having looked at the sheet in the main session) in a fixed form: review = {scores: {fidelity, completeness, riggability} each 1-10, issues: [{severity: blocker|major|minor, category: draw_order|missing_piece|seam|colour_shift|edge_halo|foreign_pixels|misplaced|face_degraded|other, part, description}], summary}. The pass is decided here from the scores (all at least 7.5) and the absence of blocker or major issues, never from a pass flag. Serious issues are appended to a misses log as candidates for new pixel tests. Never record a review of a sheet you did not look at.',{**M,'review':{'type':'object'}},['model_id','review'],'record_sheet_review'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

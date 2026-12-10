@@ -300,6 +300,14 @@ class ThroughTheModelStore(unittest.TestCase):
             self.assertEqual(turn_plan['face'], 'face')
             saved = json.loads(Path(turn_plan['plan']).read_text())
             self.assertEqual(len(saved['parts'][0]['keys']), 9)
+            hair_plan = app.plan_hair_physics(ident)
+            self.assertTrue(all('swings' in row for row in hair_plan['hair']))
+            blink = app.plan_blink(ident, name)
+            self.assertEqual(blink['keys'], ['0', '0.2', '0.5', '0.7', '1'])
+            verdict = app.record_sheet_review(ident, {'scores': {'fidelity': 9, 'completeness': 8, 'riggability': 5}, 'summary': 'Synthetic fixture; riggability scored low on purpose.',
+                                                      'issues': [{'severity': 'major', 'category': 'seam', 'part': 'face', 'description': 'A seam is visible across the chin.'}]})
+            self.assertFalse(verdict['passed'])
+            self.assertEqual(verdict['misses_logged'], 1)
             depths = {q['name']: q['depth'] for q in turn_plan['parts']}
             self.assertGreater(depths['bangs'], depths['face'])  # same-point parallax is tested in test_turn
 

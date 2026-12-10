@@ -878,6 +878,99 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "live2d_plan_head_turn",
+      "description": "Plan a left/right and up/down head turn for the placed parts without building anything: the head is treated as a shallow dome, each part gets a depth from its name (bangs in front, back hair behind), and the plan gives where a grid of points on each part moves at the nine AngleX/AngleY key poses. It also measures how hard the full turn squeezes the face and lowers the strength if a limit is passed. Returns a summary and a JSON file for an authored rig to use as keyforms. It does not rig or change the model.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "face": {
+            "type": "string"
+          },
+          "angle_x": {
+            "type": "number"
+          },
+          "angle_y": {
+            "type": "number"
+          },
+          "grid": {
+            "type": "integer"
+          },
+          "strength": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_plan_blink",
+      "description": "Plan a blink for one eye without rigging anything: from the placed eye-white layer, and optionally a closed-eye drawing whose lash curve the lid should close onto, return where the upper lid edge sits per column at eye-open keys 0, 0.2, 0.5, 0.7 and 1. Saved as JSON for an authored rig. Warns when no lash curve is found.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "eye_white": {
+            "type": "string"
+          },
+          "closed_eye": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "eye_white"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_plan_hair_physics",
+      "description": "For every placed hair layer, measure whether it hangs below the head and how far, and suggest which layers should get physics (with a starting frequency, damping and segment count) and which should only turn with the head. Also reports hair not attached to the head. A plan only; no physics file is written.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "face": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_record_sheet_review",
+      "description": "Record your own review of the parts comparison sheet (after live2d_check_parts with a reference, having looked at the sheet in the main session) in a fixed form: review = {scores: {fidelity, completeness, riggability} each 1-10, issues: [{severity: blocker|major|minor, category: draw_order|missing_piece|seam|colour_shift|edge_halo|foreign_pixels|misplaced|face_degraded|other, part, description}], summary}. The pass is decided here from the scores (all at least 7.5) and the absence of blocker or major issues, never from a pass flag. Serious issues are appended to a misses log as candidates for new pixel tests. Never record a review of a sheet you did not look at.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "review": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "model_id",
+          "review"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
