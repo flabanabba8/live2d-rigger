@@ -49,6 +49,13 @@ before rigging any part you re-separate:
    model with its neighbours removed, and look for foreign pixels.
 3. The assembled neutral pose reproduces the approved source. Record the bounds error and the count
    of changed opaque pixels.
+`live2d_check_parts` (or `quality.check_parts` from Python) automates the measurable half of this gate:
+it flags slices of one flat picture, hollow parts, painted checkerboards, key-colour fringe, haze,
+duplicated content and a reassembly that differs from the approved picture, and writes the comparison
+sheet. On a real 29-part character whose rig kept failing it reported zero overlap between parts while
+the reassembly matched the source exactly: perfect slices, not complete parts. Foreign pixels inside a
+part (skin on hair) still need the isolation review by eye.
+
 4. Write the result down next to the source manifest (part list, hashes, reviewed images). Rig only
    after that record exists. A later separation change reopens the gate for that part.
 

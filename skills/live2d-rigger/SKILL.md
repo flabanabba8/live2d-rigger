@@ -36,6 +36,8 @@ For each individually generated complete part, ask for it alone with hidden back
 
 Clearly key-coloured areas, including enclosed holes, are removed and tinted orange in the preview. Never use the key colour in the artwork itself; review the tinted regions. Do not automatically regenerate: state the visible defect and correction, then allow at most one targeted redo per part.
 
+After importing and placing the parts and before any rig, call live2d_check_parts (with reference_path when an approved full picture exists). Report each finding in plain words, look at the sheet and at each flagged part alone, and fix or explain every finding first: `interlocked_slices` and `hollow_part` mean the parts are not complete and must be repainted whole, not rigged. A pass is not visual approval.
+
 If a user says a part is too big, too small, in the wrong place or covers another, use live2d_place_layer to adjust its position and scale on the common canvas without changing its art; rebuild and render the same view for comparison. The static adapter remains static.
 
 Before each layer import inspect the whole part and its hidden backing, then pass complete_part=true only if it is an independently painted complete part. The flag records an attestation, not automated proof. Do not attest a sliced flat portrait.

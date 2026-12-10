@@ -1,0 +1,169 @@
+"""Planted-defect self-tests: a clean synthetic character passes, and each planted defect trips its gate."""
+import sys
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import quality  # noqa: E402
+
+try:
+    import numpy  # noqa: F401
+    HAVE_NUMPY = True
+except ImportError:
+    HAVE_NUMPY = False
+
+SIZE = (240, 320)
+SKIN, HAIR, EYE, BG = (236, 200, 180), (90, 60, 140), (40, 90, 160), (250, 250, 250)
+
+
+def layer(draw_fn):
+    image = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(image))
+    return image
+
+
+def clean_parts():
+    back = layer(lambda d: d.ellipse((50, 30, 190, 230), fill=HAIR + (255,)))
+    face = layer(lambda d: d.ellipse((70, 70, 170, 210), fill=SKIN + (255,)))
+    eye = layer(lambda d: d.ellipse((90, 120, 110, 136), fill=EYE + (255,)))
+    bangs = layer(lambda d: d.pieslice((62, 40, 178, 150), 180, 360, fill=(110, 80, 170, 255)))
+    return [('back_hair', 'back hair', back), ('face', 'face skin', face), ('eye_l', 'eye', eye), ('bangs', 'front hair', bangs)]
+
+
+def reference_of(parts):
+    picture = Image.new('RGBA', SIZE, BG + (255,))
+    for _n, _r, image in parts:
+        picture.alpha_composite(image)
+    return picture.convert('RGB')
+
+
+def gates(report):
+    return {f['gate'] for f in report['findings']}
+
+
+@unittest.skipUnless(HAVE_NUMPY, 'NumPy is not installed in this Python')
+class PlantedDefects(unittest.TestCase):
+    def setUp(self):
+        self.parts = clean_parts()
+        self.reference = reference_of(self.parts)
+
+    def replace(self, name, image):
+        return [(n, r, image if n == name else im) for n, r, im in self.parts]
+
+    def test_clean_character_passes_and_makes_a_sheet(self):
+        report, images = quality.check_parts(self.parts, self.reference)
+        self.assertEqual(report['findings'], [])
+        self.assertTrue(report['passed'])
+        self.assertEqual(images['sheet'].size, (SIZE[0] * 3, SIZE[1]))
+        self.assertIn('not approval', report['notice'])
+
+    def test_face_with_eye_holes_is_hollow(self):
+        face = self.parts[1][2].copy()
+        ImageDraw.Draw(face).ellipse((88, 118, 112, 138), fill=(0, 0, 0, 0))
+        ImageDraw.Draw(face).ellipse((130, 118, 154, 138), fill=(0, 0, 0, 0))
+        report, _ = quality.check_parts(self.replace('face', face))
+        self.assertIn('hollow_part', gates(report))
+
+    def test_painted_checkerboard_is_caught(self):
+        eye = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+        board = ImageDraw.Draw(eye)
+        for y in range(0, SIZE[1], 8):
+            for x in range(0, SIZE[0], 8):
+                shade = 255 if (x // 8 + y // 8) % 2 else 204
+                board.rectangle((x, y, x + 7, y + 7), fill=(shade, shade, shade, 255))
+        board.ellipse((90, 120, 110, 136), fill=EYE + (255,))
+        report, _ = quality.check_parts(self.replace('eye_l', eye))
+        self.assertIn('painted_checkerboard', gates(report))
+        self.assertIn('no_transparency', gates(report))
+
+    def test_green_key_fringe_is_caught(self):
+        eye = layer(lambda d: (d.ellipse((86, 116, 114, 140), fill=(0, 255, 0, 255)), d.ellipse((89, 119, 111, 137), fill=EYE + (255,))))
+        report, _ = quality.check_parts(self.replace('eye_l', eye))
+        self.assertIn('key_colour_fringe', gates(report))
+
+    def test_faint_haze_is_caught(self):
+        eye = Image.new('RGBA', SIZE, (255, 255, 255, 20))
+        ImageDraw.Draw(eye).ellipse((90, 120, 110, 136), fill=EYE + (255,))
+        report, _ = quality.check_parts(self.replace('eye_l', eye))
+        self.assertIn('faint_haze', gates(report))
+
+    def test_empty_part_is_caught(self):
+        report, _ = quality.check_parts(self.replace('eye_l', Image.new('RGBA', SIZE, (0, 0, 0, 0))))
+        self.assertIn('empty_part', gates(report))
+
+    def test_hair_duplicated_into_a_second_layer_is_caught(self):
+        parts = self.parts + [('side_hair', 'side hair', self.parts[0][2].crop((0, 0, *SIZE)).copy())]
+        report, _ = quality.check_parts(parts)
+        found = [f for f in report['findings'] if f['gate'] == 'duplicated_content']
+        self.assertTrue(found and {found[0]['part'], found[0]['other']} == {'back_hair', 'side_hair'})
+
+    def test_slices_of_one_flat_picture_are_caught(self):
+        flat = self.reference.convert('RGBA')
+        boxes = [(0, 0, 240, 80), (0, 80, 240, 160), (0, 160, 120, 320), (120, 160, 240, 320)]
+        slices = []
+        for i, box in enumerate(boxes):
+            piece = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+            piece.paste(flat.crop(box), box[:2])
+            slices.append(('slice%d' % i, 'hair', piece))
+        report, _ = quality.check_parts(slices, self.reference)
+        self.assertIn('interlocked_slices', gates(report))
+        self.assertEqual(report['assembly']['changed_pixels'], 0.0)  # it reassembles perfectly and is still wrong
+
+    def test_shifted_part_changes_the_assembly(self):
+        face = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+        face.alpha_composite(self.parts[1][2].crop((0, 0, SIZE[0] - 30, SIZE[1])), (30, 0))
+        report, images = quality.check_parts(self.replace('face', face), self.reference)
+        self.assertIn('assembly_differs', gates(report))
+        self.assertIn('sheet', images)
+
+    def test_missing_part_leaves_a_gap(self):
+        report, _ = quality.check_parts([p for p in self.parts if p[0] != 'back_hair'], self.reference)
+        self.assertIn('assembly_gaps', gates(report))
+
+    def test_parts_must_share_the_canvas(self):
+        with self.assertRaises(ValueError):
+            quality.check_parts(self.parts + [('extra', 'accessory', Image.new('RGBA', (10, 10)))])
+
+    def test_place_applies_offset_and_scale(self):
+        small = Image.new('RGBA', (10, 10), (255, 0, 0, 255))
+        placed = quality.place(small, {'offset': [5, 7]}, SIZE)
+        self.assertEqual(placed.getchannel('A').getbbox(), (5, 7, 15, 17))
+        placed = quality.place(small, {'placement': {'x': 20, 'y': 30, 'scale_x': 2, 'scale_y': 3}}, SIZE)
+        self.assertEqual(placed.getchannel('A').getbbox(), (20, 30, 40, 60))
+
+
+@unittest.skipUnless(HAVE_NUMPY, 'NumPy is not installed in this Python')
+class ThroughTheModelStore(unittest.TestCase):
+    def test_tool_reads_placed_layers_and_saves_report_and_sheet(self):
+        import json
+        import tempfile
+        import importlib.util
+        root_dir = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location('quality_fixture', root_dir / '__init__.py', submodule_search_locations=[str(root_dir)])
+        package = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = package
+        spec.loader.exec_module(package)
+        from quality_fixture.production import Production, TOOLS
+        self.assertEqual(TOOLS['live2d_check_parts'][3], 'check_parts')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = Production(root / 'store')
+            ident = app.begin('Fixture', 'Synthetic')['model_id']
+            app.set_canvas(ident, *SIZE)
+            parts = clean_parts()
+            reference_of(parts).save(root / 'reference.png')
+            for name, role, image in parts:
+                image.save(root / (name + '.png'))
+                app.layer(ident, name, role, str(root / (name + '.png')), 'reviewed', complete_part=True, aligned_to_reference=True)
+            report = app.check_parts(ident, str(root / 'reference.png'))
+            self.assertTrue(report['passed'], report['findings'])
+            self.assertTrue(Path(report['sheet']).is_file())
+            folder, data = app.load(ident)
+            self.assertEqual(json.loads((folder / 'checks/parts-report.json').read_text())['passed'], True)
+            self.assertEqual(data['parts_check']['findings'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

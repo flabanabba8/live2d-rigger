@@ -11,6 +11,11 @@ move here. Coral Idol is the published example; the male orc may be published to
    paths come from `LIVE2D_PROJECT`, `LIVE2D_VIEWER_DIR`, `LIVE2D_UMAMO_DIR` and `<project>/.l2d/`.
    The workspace keeps a redirect so its commands still work.
 
+2a. (Done 2026-12-10, 0.9.0.) `quality.py` / `live2d_check_parts`: part checks with planted-defect tests.
+    From a survey of ten similar tools; candidates still to try, each on a real character first: prompt
+    wording for complete parts and hidden areas, close-up crops for eyes and mouth, an eye and mouth
+    part checklist, a vision-critic step on the comparison sheet, rotation in registration.
+
 ## Next, in order
 
 2. (Done 2026-12-10: `llmwiki/production-playbook.md`.) Still to move: the per-region reference
@@ -28,7 +33,9 @@ move here. Coral Idol is the published example; the male orc may be published to
      Coral's editable cmo3 (340 MB) is left out.
    - The catalog description says no sample model is bundled: still true for release assets, but
      mention where the examples are.
-4. Umamo: the workspace builds against commit bb482b16 (2026-09-30); the plugin targets the 0.5.0
+4. (ON HOLD, owner 2026-12-10: no bandwidth now; raise it again when the connection is better. Source
+   checkout is about 39 MB plus build libraries of unknown size; the 0.6.0 release jar is 144 MB.)
+   Umamo: the workspace builds against commit bb482b16 (2026-09-30); the plugin targets the 0.5.0
    release; 0.6.0 came out 2026-12-03. Port the rig sources in a copy, keep bb482b16 as the workspace
    pin until the port is proven. Gate: byte-identical `.moc3`, else Core vertex/render comparison and
    the owner's visual review, labelled unaccepted until then.

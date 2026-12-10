@@ -640,6 +640,25 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "live2d_check_parts",
+      "description": "Check the imported, placed parts before rigging with deterministic pixel tests: slices of one flat picture instead of complete parts, hollow parts, painted checkerboard instead of transparency, cutout-colour fringe, faint haze, the same content in two parts, empty parts and, with reference_path (the approved full picture on the same canvas), whether the reassembled parts reproduce it, plus an original / reassembled / difference sheet to look at. Findings are evidence to inspect; passing is not visual approval.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "reference_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

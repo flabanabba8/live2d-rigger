@@ -185,6 +185,31 @@ class Production:
             result['notice']='A high-scoring placement proposal was applied; inspect the composite because similarity is not proof of alignment.'
         else:result['notice']='Low-confidence match; no placement changed. Inspect the part and reference and give a placement nudge in words.'
         return result
+    def check_parts(self,model_id,reference_path=None):
+        """Run the deterministic part checks (quality.py) on the placed layers, back to front."""
+        p,data=self.load(model_id)
+        if not data['layers']:raise ValueError('Import the parts first; there is nothing to check')
+        canvas=data.get('canvas') or next((l['dimensions'] for l in data['layers'] if l.get('offset') is None),None)
+        if not canvas:raise ValueError('Set the shared canvas first (live2d_set_canvas) so parts can be placed')
+        pending=[l['name'] for l in data['layers'] if l.get('placement_pending')]
+        if pending:raise ValueError('Place these parts before checking: '+', '.join(pending))
+        from PIL import Image
+        from . import quality
+        parts=[]
+        for layer in data['layers']:
+            with Image.open(p/layer['path']) as image:parts.append((layer['name'],layer['role'],quality.place(image,layer,tuple(canvas))))
+        reference=None
+        if reference_path:
+            source=Path(reference_path).expanduser()
+            if source.is_symlink() or not source.is_file() or source.stat().st_size>32*1024**2:raise ValueError('Provide a bounded regular reference image')
+            with Image.open(source) as opened:reference=opened.convert('RGBA')
+        report,images=quality.check_parts(parts,reference)
+        folder=p/'checks';folder.mkdir(exist_ok=True)
+        if 'sheet' in images:
+            target=folder/'parts-sheet.png';images['sheet'].save(target);report['sheet']=str(target);report['reference_sha256']=digest(source)
+        report['layers_sha256']={l['name']:l['sha256'] for l in data['layers']}
+        save(folder/'parts-report.json',report);data['parts_check']={'passed':report['passed'],'findings':len(report['findings']),'report':'checks/parts-report.json'};save(p/'model-project.json',data)
+        return report
     def set_canvas(self,model_id,width,height):
         p,data=self.load(model_id)
         if type(width) is not int or type(height) is not int or not 1<=width<=8192 or not 1<=height<=8192:raise ValueError('Canvas width and height must be integers from 1 to 8192')
@@ -477,6 +502,7 @@ TOOLS={
 'live2d_remove_layer':('Remove a layer from the active assembly without deleting its source PNG or previous builds; rebuild to apply.',{**M,'name':S},['model_id','name'],'remove_layer'),
 'live2d_clone_model':('Copy a plugin-owned EDITABLE LAYER PROJECT including its source layers and evidence for a reversible repair; do not use live2d_open_model, which copies a compiled runtime only. The source project stays unchanged.',{**M,'name':S},['model_id'],'clone'),
 'live2d_model_layer':('Import one independently painted complete part after MAIN-session native image creation/review; complete_part=true attests to complete hidden backing and refuses flat portrait slices. This is an attestation, not automated proof. Preserve hidden backing and neutral identity; do not treat interlocked portrait slices as complete parts. Names are unique per model. Parts are either full-canvas PNGs sharing one canvas size, or cropped PNGs with integer x and y placement on that canvas. For an opaque single-flat-colour image, supply key_color as [R,G,B] or [] to detect from corners; the tool performs a conservative cutout and returns a before/after preview. trim requires x and y. For a same-canvas reference edit set same_canvas_edit=true and reference_path to verify and correct high-confidence drift; low confidence preserves its coordinates and requests a nudge.',{**M,'name':S,'role':S,'source_path':S,'review_note':S,'x':{'type':'integer'},'y':{'type':'integer'},'key_color':{'type':'array','items':{'type':'integer'}},'tolerance':{'type':'integer'},'softness':{'type':'integer'},'trim':{'type':'boolean'},'complete_part':{'type':'boolean'},'aligned_to_reference':{'type':'boolean'},'same_canvas_edit':{'type':'boolean'},'reference_path':{'type':'string'}},['model_id','name','role','source_path','review_note','complete_part'],'layer'),
+'live2d_check_parts':('Check the imported, placed parts before rigging with deterministic pixel tests: slices of one flat picture instead of complete parts, hollow parts, painted checkerboard instead of transparency, cutout-colour fringe, faint haze, the same content in two parts, empty parts and, with reference_path (the approved full picture on the same canvas), whether the reassembled parts reproduce it, plus an original / reassembled / difference sheet to look at. Findings are evidence to inspect; passing is not visual approval.',{**M,'reference_path':S},['model_id'],'check_parts'),
 'live2d_default_layout':('Propose or apply rough role-based placement from the actual face bounds and requested head count when no reference is available. Inspect the composite; defaults are not visual acceptance.',{**M,'head_count':{'type':'number'},'apply':{'type':'boolean'}},['model_id'],'default_layout'),
 'live2d_register_layer':('Propose position and scale by bounded image matching against a full-figure reference. Applies a candidate only above the strict confidence threshold; inspect the composite and give a placement nudge if confidence is low.',{**M,'name':S,'reference_path':S,'threshold':{'type':'number'}},['model_id','name','reference_path'],'register_layer'),
 'live2d_set_canvas':('Set a shared neutral canvas without changing artwork; every placed part must fit.',{**M,'width':{'type':'integer'},'height':{'type':'integer'}},['model_id','width','height'],'set_canvas'),
