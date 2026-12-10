@@ -57,6 +57,18 @@ class Folds(unittest.TestCase):
             ux, uy, uw, uh = bridge.top_view(frame, 720, 1080, bridge.VIEWS['upper'])
             self.assertGreater(uh, h)
 
+    def test_head_view_frames_the_named_face_even_on_a_big_headed_figure(self):
+        quad = lambda x0, y0, x1, y1: [x0, y0, x1, y0, x1, y1, x0, y1]
+        chibi = [{'id': 'body', 'opacity': 1, 'positions': quad(350, 700, 650, 1000)}, {'id': 'hair_back', 'opacity': 1, 'positions': quad(100, 0, 900, 800)},
+                 {'id': 'face', 'opacity': 1, 'positions': quad(250, 250, 750, 700)}, {'id': 'RearHeadVolume', 'opacity': 1, 'positions': quad(0, 0, 1000, 1000)}]
+        x, y, w, h = bridge.head_view(chibi, 720, 1080)
+        self.assertAlmostEqual(w / h, 720 / 1080, places=6)
+        self.assertLessEqual(x, 250); self.assertGreaterEqual(x + w, 750)   # the whole face is in view
+        self.assertLessEqual(y, 250); self.assertGreaterEqual(y + h, 700)
+        tx, ty, tw, th = bridge.top_view(chibi, 720, 1080, bridge.VIEWS['head'])
+        self.assertLess(ty + th, 700)  # the share-based view would have cut this face off, which is why the face is used when named
+        self.assertIsNone(bridge.head_view([{'id': 'ArtMesh12', 'opacity': 1, 'positions': quad(0, 0, 10, 10)}], 720, 1080))
+
     def test_pose_set_only_uses_range_ends(self):
         self.assertTrue(all(abs(v) in (0, 0.5, 1) for _name, pose in bridge.POSES for v in pose.values()))
 

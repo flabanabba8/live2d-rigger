@@ -103,6 +103,24 @@ class MotionTests(unittest.TestCase):
         self.assertEqual(listed(),[{'Name':'smile','File':'expressions/smile.exp3.json'}])  # setting a new idle motion keeps the expression listed
         (folder/'expressions/orig.exp3.json').write_text('{}')
         with self.assertRaisesRegex(ValueError,'already exists'):self.app.write_expression(i,'orig',[{'parameter':'ParamHairL1','value':.2}])
+    def test_write_physics_only_for_a_model_without_physics_and_with_real_parameters(self):
+        i=self.app.open_existing('Test idol',str(self.model))['model_id'];R={'ParamAngleX':(-30,30),'ParamHairL1':(-1,1),'ParamHairL2':(-1,1)}
+        with patch.object(self.app,'_core_ranges',return_value=R):
+            with self.assertRaisesRegex(ValueError,'already has a physics file'):self.app.write_physics(i,[{'name':'HairL','outputs':['ParamHairL1']}])
+        bare=self.root/'bare';shutil.copytree(self.model.parent,bare);doc=json.loads((bare/'M.model3.json').read_text());del doc['FileReferences']['Physics'];(bare/'M.model3.json').write_text(json.dumps(doc));(bare/'M.physics3.json').unlink()
+        j=self.app.open_existing('Bare',str(bare/'M.model3.json'))['model_id']
+        with patch.object(self.app,'_core_ranges',return_value=R):
+            for bad,why in (([{'name':'A','outputs':['ParamNope']}],'real parameter ids'),([{'name':'A','outputs':['ParamHairL1']},{'name':'B','outputs':['ParamHairL1']}],'only one chain'),
+                            ([{'name':'A','outputs':['ParamAngleX']}],'own input'),([{'name':'A','outputs':['ParamHairL1'],'feel':'bouncy'}],'feel is')):
+                with self.assertRaisesRegex(ValueError,why):self.app.write_physics(j,bad)
+            r=self.app.write_physics(j,[{'name':'HairL','outputs':['ParamHairL1','ParamHairL2'],'feel':'quick'}])
+        p,data=self.app.load(j);folder=(p/data['model_path']).parent;doc=json.loads((folder/r['file']).read_text())
+        self.assertEqual(json.loads((folder/'M.model3.json').read_text())['FileReferences']['Physics'],r['file'])
+        self.assertEqual((doc['Meta']['PhysicsSettingCount'],doc['Meta']['TotalInputCount'],doc['Meta']['TotalOutputCount'],doc['Meta']['VertexCount']),(1,1,2,3))
+        st=doc['PhysicsSettings'][0];self.assertEqual([o['VertexIndex']for o in st['Output']],[1,2]);self.assertEqual(st['Input'][0]['Source']['Id'],'ParamAngleX')
+        self.assertGreater(st['Vertices'][2]['Delay'],st['Vertices'][1]['Delay'])
+        self.assertEqual(r['groups'][0]['inputs'],['ParamAngleX'])
+        self.app.adjust_physics(j,output_scale=1.2)  # the written file can then be tuned like any other
     def test_write_motion_works_when_the_plugin_data_folder_lives_under_dot_hermes(self):
         # a normal Hermes install keeps plugin data under ~/.hermes; the plugin's own working copy must not count as a private path
         data = self.root / '.hermes' / 'profiles' / 'p' / 'plugin-data'; data.mkdir(parents=True)

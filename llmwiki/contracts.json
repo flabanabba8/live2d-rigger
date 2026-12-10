@@ -378,7 +378,7 @@
     },
     {
       "name": "live2d_render_clip",
-      "description": "Render the opened or built model moving through the official Cubism Core (physics running) into a labelled motion clip. motion: a motion name from the model or one you wrote; left out it plays the model\u2019s own Idle motion (how she moves now), or standard if it has none; standard = test sequence (head turns left and right, blinks, small body sway); rest = no motion. Same camera and length every time so before/after clips compare directly. Look at the contact sheet in the main session.",
+      "description": "Render the opened or built model moving through the official Cubism Core (physics running) into a labelled motion clip. motion: a motion name from the model or one you wrote; left out it plays the model\u2019s own Idle motion (how she moves now), or standard if it has none; standard = test sequence (head turns left and right, blinks, small body sway); rest = no motion. Same camera and length every time so before/after clips compare directly. Look at the contact sheet in the main session. Views: full is the whole canvas; upper shows the top 62% of the figure; head frames the drawable named as the face, or the top 36% of the figure when none is named (wrong for a big-headed figure). The result says which was used (view_basis); if the head is cut off, pass view_box [left, top, width] in canvas pixels.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -401,6 +401,12 @@
               "upper",
               "head"
             ]
+          },
+          "view_box": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
           },
           "width": {
             "type": "integer"
@@ -695,10 +701,7 @@
             "type": "boolean"
           },
           "other": {
-            "type": [
-              "string",
-              "array"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -1036,6 +1039,32 @@
           "model_id",
           "name",
           "values"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_write_physics",
+      "description": "Give swing to a model that has swing parameters (hair, ribbons, tails) but no physics file. groups: [{name, outputs: parameter ids from the root of the strand to its tip (1-6), feel: heavy|medium|quick, scale, inputs: [{parameter, type X|Angle, weight}] (left out: the head and body angles the model has)}]. Each group becomes one pendulum chain. Refuses when the model already has physics (use live2d_adjust_physics) and when a parameter is unknown or driven twice. Use live2d_plan_hair_physics first to see which hair should swing. Written to the working copy only; render a clip and look.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "groups"
         ],
         "additionalProperties": false
       }

@@ -331,6 +331,29 @@ def top_view(frame, width, height, share, margin=0.05):
     return [(x0 + x1) / 2 - w / 2, y0 - (y1 - y0) * share * margin, w, h]
 
 
+def head_view(frame, width, height):
+    """A camera box around the head, found from the drawable named as the face (whole words 'face',
+    else 'head'), with room for hair and chin. Returns None when no drawable is named that way."""
+    import re
+    words = lambda text: {w.lower() for w in re.findall(r'[A-Z]+(?![a-z])|[A-Za-z][a-z]*', text or '')}
+    shown = [m for m in frame if m['opacity'] > 0.01 and m.get('visible', True) and len(m['positions']) >= 6]
+    for key in ('face', 'head'):
+        named = [m for m in shown if key in words(m['id']) and not words(m['id']) & {'back', 'rear', 'shadow', 'volume', 'hair'}]
+        if named:
+            break
+    else:
+        return None
+    area = lambda m: (max(m['positions'][::2]) - min(m['positions'][::2])) * (max(m['positions'][1::2]) - min(m['positions'][1::2]))
+    face = max(named, key=area)
+    x0, x1, y0, y1 = min(face['positions'][::2]), max(face['positions'][::2]), min(face['positions'][1::2]), max(face['positions'][1::2])
+    if x1 - x0 <= 0 or y1 - y0 <= 0:
+        return None
+    h = (y1 - y0) * 1.9; w = h * width / height
+    if w < (x1 - x0) * 1.9:
+        w = (x1 - x0) * 1.9; h = w * height / width
+    return [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h * 0.55, w, h]
+
+
 def poses(model, output, viewer, baseline=None, width=720, height=1080):
     """Render a fixed set of still poses (those whose parameters the model has, at the ends of their
     real ranges) and hash their pixels and Core geometry. With a baseline folder, list the poses that
@@ -386,7 +409,7 @@ def poses(model, output, viewer, baseline=None, width=720, height=1080):
     return report
 
 
-def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, height=1080, motion='standard'):
+def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, height=1080, motion='standard', box=None):
     out = Path(output).resolve()
     if out.exists() and any(out.iterdir()):
         raise RuntimeError('Choose a new or empty output directory')
@@ -399,11 +422,14 @@ def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, h
         doc = json.loads(Path(motion).read_text()); pose_at = lambda t: motion_pose(doc, t)
     s = Session(model, viewer, width, height)
     try:
-        if view=='full':
+        if box:
+            bounds=[box[0],box[1],box[2],box[2]*height/width];basis='the box you gave (height set from the output shape)'
+        elif view=='full':
             canvas=s.page.evaluate('()=>({width:rig.core.canvasinfo.CanvasWidth,height:rig.core.canvasinfo.CanvasHeight})')
-            w,h=canvas['width'],canvas['height'];bounds=[-.03*w,-.03*h,1.06*w,1.06*h]
+            w,h=canvas['width'],canvas['height'];bounds=[-.03*w,-.03*h,1.06*w,1.06*h];basis='the whole canvas'
         else:
-            bounds=top_view(s.page.evaluate('()=>rig.frame({})'),width,height,VIEWS[view])
+            rest=s.page.evaluate('()=>rig.frame({})');bounds=(head_view(rest,width,height) if view=='head' else None);basis='the drawable named as the face' if bounds else 'the top %d%% of the figure'%round(VIEWS[view]*100)
+            bounds=bounds or top_view(rest,width,height,VIEWS[view])
         s.page.evaluate('v=>rig.camera(v)', bounds)
         s.page.evaluate('rig.resetPhysics()')
         known=set(s.page.evaluate('()=>rig.parameters.map(p=>p.id)'))
@@ -418,7 +444,7 @@ def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, h
             allvals.append(r['values'])
             hair.append({k: v for k, v in r['values'].items() if k.startswith('ParamHair')})
             s.page.locator('canvas').screenshot(path=str(frames/f'{i:04}.png'))
-        info = dict(motion=Path(motion).name if motion not in ('standard', 'rest') else motion, coreVersion=s.page.evaluate('rig.coreVersion'), mocSha256=s.moc_sha256, frames=len(hair), fps=fps, view=view,
+        info = dict(motion=Path(motion).name if motion not in ('standard', 'rest') else motion, coreVersion=s.page.evaluate('rig.coreVersion'), mocSha256=s.moc_sha256, frames=len(hair), fps=fps, view=view, view_basis=basis,
                     hair_parameter_range={k: [round(min(h[k] for h in hair), 3), round(max(h[k] for h in hair), 3)] for k in (hair[0] if hair else {})})
         info['measured'] = measure(allvals, fps)
         info['measurement_notice'] = 'Evaluated parameter values, not proof of visible movement. Eye-close crossings can occur without a visible blink; inspect the frames.'
@@ -436,7 +462,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('mode', choices=['render', 'inspect', 'domains', 'showthrough', 'folds', 'poses']); ap.add_argument('--baseline'); ap.add_argument('model'); ap.add_argument('output', nargs='?')
     ap.add_argument('--viewer', required=True); ap.add_argument('--seconds', type=float, default=8); ap.add_argument('--fps', type=int, default=30)
-    ap.add_argument('--motion', default='standard', help='standard, rest, or a motion3.json file'); ap.add_argument('--view', choices=list(VIEWS), default='full'); ap.add_argument('--width', type=int, default=720); ap.add_argument('--height', type=int, default=1080)
+    ap.add_argument('--motion', default='standard', help='standard, rest, or a motion3.json file'); ap.add_argument('--view', choices=list(VIEWS), default='full'); ap.add_argument('--box', help='x,y,width in canvas units: an explicit camera box'); ap.add_argument('--width', type=int, default=720); ap.add_argument('--height', type=int, default=1080)
     a = ap.parse_args()
     if a.mode == 'inspect':
         print(json.dumps(inspect(a.model, a.viewer)))
@@ -451,7 +477,7 @@ def main():
     else:
         if not a.output:
             ap.error('render needs an output directory')
-        print(json.dumps(render(a.model, a.output, a.viewer, a.seconds, a.fps, a.view, a.width, a.height, a.motion)))
+        print(json.dumps(render(a.model, a.output, a.viewer, a.seconds, a.fps, a.view, a.width, a.height, a.motion, [float(v) for v in a.box.split(',')] if a.box else None)))
 
 
 if __name__ == '__main__':
