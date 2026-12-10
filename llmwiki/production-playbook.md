@@ -63,6 +63,52 @@ they produced findings that only meant "wrong picture". Still review each part b
 4. Write the result down next to the source manifest (part list, hashes, reviewed images). Rig only
    after that record exists. A later separation change reopens the gate for that part.
 
+### Asking an image model for one part
+
+Starting points collected from other open tools in December 2026 (Live2D-Parts-Splitter and
+lobehub-live2d-studio, both MIT). They were tuned on Google's image model. They have not been tested
+with this plugin or with GPT Image yet, so try each on one part before a batch.
+
+- Say what the part is, then say separately what to paint in the hidden area. A template that works
+  as a base:
+
+      Isolate a Live2D rigging layer from the supplied character illustration.
+      Target part: <what the part is, and what it must not include>
+      Keep its original canvas framing, coordinates, scale, silhouette, line art, colors and shading.
+      Return only the named part on a full-canvas transparent PNG. Keep the part in its original
+      position without centering or cropping it.
+      Fill only the hidden regions needed for motion: <what to complete behind other parts>
+
+- Models tend to enlarge and centre a small part. State that it must stay at its off-centre position
+  with empty space around it, and check the result with `live2d_check_parts`.
+- Say "viewer's left" and "viewer's right". Models mix up the character's own left and right.
+- Small parts come back better from a close-up. Crop both eyes together (a wide 16:9 crop, enlarged
+  2x), or the face and mouth (a 3:4 crop), generate there, and map the result back to the canvas. Asked
+  for "only the face" on the full canvas, a model often returns a canvas-filling oval.
+- Before generating back hair, hand the model a reference with the bangs and side hair already painted
+  out. Ask for one compact, solid shape from crown to nape with no face-shaped opening.
+- Hidden-area wording that helps: the neck "extends far upward behind the chin and downward behind the
+  collar"; the eye white "extends slightly past the eyelid rim"; the iris is "the full oval, completed
+  behind the upper lashes"; an ear is drawn complete "even if hidden by hair"; side hair has every clip
+  removed and "the hair under it repainted".
+- Plain, all-ages wording for body parts ("upper leg segment") avoids refusals.
+- Start with 4 to 6 large parts. Drift between parts grows with their number.
+
+### Eye and mouth part lists
+
+What the surveyed tools agree on, back to front:
+
+- Eye, minimum: eye white (used as the clipping mask), iris including the part under the lid
+  (clipped), highlight (clipped), lower lashes, upper lashes with the lid line, and a closed-eye lash
+  curve that takes over near closed. Fuller: pupil, a second highlight, the lid crease, a smiling
+  closed eye, brows.
+- The eye white must cover the whole iris, or the clip flattens the iris at the lids.
+- Mouth, minimum: the closed line, and one open "A" mouth split into cavity (mask), tongue and teeth
+  (clipped) and the lip ring; plus a pout. Asking a model for the mouth interior pieces one by one
+  fails often; generating one open mouth and splitting it locally is more reliable.
+- None of those tools has an eyelid-skin part. Cubism sample models close the eye by deforming the
+  lid, so whether a model here needs a lid-skin part is still open.
+
 ## 2. Define the character before making assets
 
 Record the name, references and rights, silhouette and proportions, style, framing, distinctive
