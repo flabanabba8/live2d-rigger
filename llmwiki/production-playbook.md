@@ -58,7 +58,7 @@ flags a hair part and a skin part holding the same pixels (skin left on hair, by
 drawn over another that matches the approved picture better (wrong owner or wrong order), paint
 outside a cut-out picture, an iris that leaves its eye white, and a mouth above the eyes. These are
 heuristics with first-guess limits: on a 53-part model checked against a picture it was not cut from
-they produced findings that only meant "wrong picture". Still review each part by eye.
+they produced findings that only meant "wrong picture". Still review each part by eye. 0.10.0 adds checks for one local patch or hole in the reassembly, a head-shaped hole in the back hair, a notch in the chin, an upper lash taller than its eye and a part the picture does not contain, and lists the checks that could not run.
 
 4. Write the result down next to the source manifest (part list, hashes, reviewed images). Rig only
    after that record exists. A later separation change reopens the gate for that part.

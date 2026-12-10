@@ -36,7 +36,13 @@ For each individually generated complete part, ask for it alone with hidden back
 
 Clearly key-coloured areas, including enclosed holes, are removed and tinted orange in the preview. Never use the key colour in the artwork itself; review the tinted regions. Do not automatically regenerate: state the visible defect and correction, then allow at most one targeted redo per part.
 
-After importing and placing the parts and before any rig, call live2d_check_parts (with reference_path when an approved full picture exists). Report each finding in plain words, look at the sheet and at each flagged part alone, and fix or explain every finding first: `interlocked_slices` and `hollow_part` mean the parts are not complete and must be repainted whole, not rigged. A pass is not visual approval.
+After importing and placing the parts and before any rig, call live2d_check_parts (with reference_path when an approved full picture exists). Report each finding in plain words, look at the sheet and at each flagged part alone, and fix or explain every finding first: `interlocked_slices` and `hollow_part` mean the parts are not complete and must be repainted whole, not rigged. A pass is not visual approval. Read `not_checked` too: a check whose parts are missing did not run.
+
+Tools for getting parts right (none calls an image model):
+- Small parts (eyes, mouth): live2d_make_closeup writes an enlarged crop of the approved picture; generate the part from it with the returned framing instruction, then live2d_closeup_to_canvas maps the result back for import.
+- Parts behind other parts (back hair): live2d_hidden_reference writes the picture with the front parts painted out; generate from that. live2d_fit_back_hair refits back hair that came back far too wide, narrow or off centre.
+- After import: live2d_register_layer now also reports matching_fraction, a colour drift and a tilt; a tilted part is not applied and must be fixed in the art. live2d_clean_part restores the approved colours where a part still matches the picture, undoes a shift of a few pixels and removes edge halos. Always look at its preview before apply, and check the parts again after.
+- If a part fails a check, retry once with the correction wording (name the part and the failed check, tell the model not to zoom, enlarge or recentre). Keep the retry only if it passes or scores better; do not loop.
 
 If a user says a part is too big, too small, in the wrong place or covers another, use live2d_place_layer to adjust its position and scale on the common canvas without changing its art; rebuild and render the same view for comparison. The static adapter remains static.
 

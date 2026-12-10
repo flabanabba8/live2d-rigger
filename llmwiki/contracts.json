@@ -26,7 +26,7 @@
     },
     {
       "name": "live2d_begin_model",
-      "description": "Begin creating a complete editable Live2D character from a brief and the user’s actual resources. Artwork, rigging, native compilation and motion review are production stages; inspectors remain diagnostics.",
+      "description": "Begin creating a complete editable Live2D character from a brief and the user\u2019s actual resources. Artwork, rigging, native compilation and motion review are production stages; inspectors remain diagnostics.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -339,7 +339,7 @@
     },
     {
       "name": "live2d_write_motion",
-      "description": "Write a new motion (for example an idle that makes her breathe, sway, look around and blink) into an opened copy or built project from plain curve descriptions, validated against the model’s real parameter ids and ranges, and register it as the Idle motion. tracks: list of {parameter, wave:sine (center, amplitude, cycles = whole number per loop, optional phase 0-1) | blink (at: [seconds], optional closed_seconds, open_value, closed_value) | keys ([[seconds, value], ...] eased)}. The structural check runs automatically.",
+      "description": "Write a new motion (for example an idle that makes her breathe, sway, look around and blink) into an opened copy or built project from plain curve descriptions, validated against the model\u2019s real parameter ids and ranges, and register it as the Idle motion. tracks: list of {parameter, wave:sine (center, amplitude, cycles = whole number per loop, optional phase 0-1) | blink (at: [seconds], optional closed_seconds, open_value, closed_value) | keys ([[seconds, value], ...] eased)}. The structural check runs automatically.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -378,7 +378,7 @@
     },
     {
       "name": "live2d_render_clip",
-      "description": "Render the opened or built model moving through the official Cubism Core (physics running) into a labelled motion clip. motion: a motion name from the model or one you wrote; left out it plays the model’s own Idle motion (how she moves now), or standard if it has none; standard = test sequence (head turns left and right, blinks, small body sway); rest = no motion. Same camera and length every time so before/after clips compare directly. Look at the contact sheet in the main session.",
+      "description": "Render the opened or built model moving through the official Cubism Core (physics running) into a labelled motion clip. motion: a motion name from the model or one you wrote; left out it plays the model\u2019s own Idle motion (how she moves now), or standard if it has none; standard = test sequence (head turns left and right, blinks, small body sway); rest = no motion. Same camera and length every time so before/after clips compare directly. Look at the contact sheet in the main session.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -656,6 +656,173 @@
         },
         "required": [
           "model_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_clean_part",
+      "description": "Clean one imported, placed part against the approved full picture with deterministic steps (no model is called): nudge = shift up to 4 pixels if that clearly matches the picture better; restore_original = put the approved painting back wherever the part still nearly matches it, leaving invented hidden areas alone; clean_fringe = remove faint specks and bright edge halos; bleed_colour = spread edge colour into transparent pixels so mesh edges do not darken. Default runs all four in that order. Returns what each step changed and a preview image; nothing is replaced unless apply is true, and the earlier file is kept. Check the parts again afterwards.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reference_path": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "nudge",
+                "restore_original",
+                "clean_fringe",
+                "bleed_colour"
+              ]
+            }
+          },
+          "apply": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "reference_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_make_closeup",
+      "description": "Write an enlarged crop of the approved picture around named placed layers (for example both eyes) or a box, for generating small parts that come back poorly from the full canvas. aspect: 16:9 for both eyes, 3:4 for face or mouth, 1:1. Returns the crop file, its box, a closeup_id and the framing instruction to give the image model.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "reference_path": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "box": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "3:4",
+              "1:1",
+              "4:3"
+            ]
+          },
+          "scale": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "model_id",
+          "reference_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_closeup_to_canvas",
+      "description": "Map a part that was generated from a close-up (live2d_make_closeup) back to its place on the full canvas. Refuses a result whose shape differs from the close-up, which means the model reframed it. Returns a PNG to import with live2d_model_layer.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "closeup_id": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "closeup_id",
+          "source_path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_hidden_reference",
+      "description": "Write a copy of the approved picture with some placed layers painted out in a flat key colour (hide), optionally showing another layer such as the face base under them (under). Give it to the image model before generating what lies behind those parts, such as back hair behind the bangs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "reference_path": {
+            "type": "string"
+          },
+          "hide": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "under": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "reference_path",
+          "hide"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "live2d_fit_back_hair",
+      "description": "Compare a generated back-hair layer with the head (head_names: the placed face and bangs layers). If it is wider than 1.15x or narrower than 0.75x the head, or off centre by more than 0.15x the head width, rescale it to the head width and centre it. Returns the measures and a preview; replaces the layer only when apply is true.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "head_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "apply": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "head_names"
         ],
         "additionalProperties": false
       }
