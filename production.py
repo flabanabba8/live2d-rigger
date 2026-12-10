@@ -258,6 +258,68 @@ class Production:
             row.update({'path':str(dest.relative_to(p)),'sha256':digest(dest),'dimensions':list(canvas),'offset':None,'cleaned':log});row.pop('placement',None)
             data['build_stale']=bool(data.get('model_path'));data.pop('parts_check',None);save(p/'model-project.json',data);result['applied']=True
         return result
+    def make_closeup(self,model_id,reference_path,names=None,box=None,aspect='16:9',scale=2):
+        """Write an enlarged crop of the approved picture around some parts (or a box) to generate small parts from."""
+        from . import closeup
+        from PIL import Image
+        p,data=self.load(model_id);canvas=data.get('canvas')
+        if not canvas:raise ValueError('Set the shared canvas first (live2d_set_canvas)')
+        source,reference=self._reference_image(reference_path,canvas)
+        if box is not None:
+            if len(box)!=4 or any(type(v) not in(int,float) for v in box) or box[2]<=0 or box[3]<=0:raise ValueError('box is [x, y, width, height] in canvas pixels')
+            boxes=[list(box)]
+        elif names:
+            _p,_d,_c,parts=self._placed_parts(model_id);found={n:im.getbbox() for n,_r,im in parts if n in names}
+            missing=[n for n in names if not found.get(n)]
+            if missing:raise ValueError('No visible placed layer named: '+', '.join(missing))
+            boxes=[[b[0],b[1],b[2]-b[0],b[3]-b[1]] for b in found.values()]
+        else:raise ValueError('Give names of placed layers to frame, or a box')
+        frame=closeup.closeup_box(boxes,canvas,aspect) if box is None else [round(v) for v in box]
+        ident=uuid.uuid4().hex[:12];folder=p/'closeups';folder.mkdir(exist_ok=True)
+        target=folder/(ident+'.png');closeup.make_closeup(reference,frame,scale).save(target)
+        data.setdefault('closeups',{})[ident]={'box':frame,'reference_sha256':digest(source)};save(p/'model-project.json',data)
+        return {'closeup_id':ident,'path':str(target),'box':frame,'instruction':closeup.closeup_instruction(),
+                'notice':'Generate the part from this image, then call live2d_closeup_to_canvas with the result before importing it as a layer.'}
+    def closeup_to_canvas(self,model_id,closeup_id,source_path):
+        """Map a part generated from a close-up back to the full canvas; returns a PNG to import as a layer."""
+        from . import closeup
+        from PIL import Image
+        p,data=self.load(model_id);row=(data.get('closeups') or {}).get(closeup_id)
+        if not row:raise ValueError('No close-up with that id in this model')
+        source=Path(source_path).expanduser()
+        if source.is_symlink() or not source.is_file() or source.suffix.lower()!='.png' or source.stat().st_size>32*1024**2:raise ValueError('Provide the generated part as a bounded regular PNG')
+        with Image.open(source) as image:
+            if image.mode!='RGBA' or image.getchannel('A').getextrema()==(255,255):raise ValueError('The generated part needs real transparency; cut out its background first')
+            out=closeup.to_canvas(image,row['box'],data['canvas'])
+        if not out.getbbox():raise ValueError('Nothing of the part falls inside the canvas')
+        target=p/'closeups'/(closeup_id+'-'+uuid.uuid4().hex[:8]+'-canvas.png');out.save(target)
+        return {'path':str(target),'box':row['box'],'notice':'Import this file with live2d_model_layer (aligned_to_reference true), then run live2d_check_parts.'}
+    def hidden_reference(self,model_id,reference_path,hide,under=None):
+        """Write the approved picture with some placed parts painted out, to show a model what lies behind them."""
+        from . import closeup
+        p,data,canvas,parts=self._placed_parts(model_id);source,reference=self._reference_image(reference_path,canvas)
+        by_name={n:im for n,_r,im in parts};missing=[n for n in list(hide)+([under] if under else []) if n not in by_name]
+        if missing or not hide:raise ValueError('Name placed layers to hide (and optionally one to show under them); unknown: '+', '.join(missing))
+        out,key=closeup.hidden_reference(reference,[by_name[n] for n in hide],by_name.get(under))
+        folder=p/'closeups';folder.mkdir(exist_ok=True);target=folder/('hidden-'+uuid.uuid4().hex[:12]+'.png');out.save(target)
+        return {'path':str(target),'key_colour':list(key),'hidden':list(hide),'notice':'Areas in the key colour are unknown to the model: ask it to paint the part behind them as one solid shape with no opening.'}
+    def fit_back_hair(self,model_id,name,head_names,apply=False):
+        """Rescale and centre a back-hair layer on the head when it came back far too wide, narrow or off centre."""
+        from . import closeup
+        p,data,canvas,parts=self._placed_parts(model_id);by_name={n:im for n,_r,im in parts}
+        if name not in by_name or not head_names or any(n not in by_name for n in head_names):raise ValueError('Name the back-hair layer and the placed layers that make up the head (face, bangs)')
+        boxes=[by_name[n].getbbox() for n in head_names];boxes=[b for b in boxes if b]
+        if not boxes:raise ValueError('The head layers have no visible pixels')
+        head=[min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes)-min(b[0] for b in boxes),max(b[3] for b in boxes)-min(b[1] for b in boxes)]
+        image,report=closeup.fit_to_head(by_name[name],head);result={'name':name,'head_box':head,**report,'applied':False}
+        if report['refitted']:
+            folder=p/'checks';folder.mkdir(exist_ok=True);preview=folder/('fit-%s.png'%uuid.uuid4().hex);image.save(preview);result['preview']=str(preview)
+            if apply:
+                row=next(l for l in data['layers'] if l['name']==name);dest=p/'layers'/(uuid.uuid4().hex+'.png');image.save(dest);dest.chmod(0o600)
+                row.setdefault('before_clean',{k:row.get(k) for k in('path','sha256','dimensions','offset','placement')})
+                row.update({'path':str(dest.relative_to(p)),'sha256':digest(dest),'dimensions':list(canvas),'offset':None});row.pop('placement',None)
+                data['build_stale']=bool(data.get('model_path'));data.pop('parts_check',None);save(p/'model-project.json',data);result['applied']=True
+        return result
     def set_canvas(self,model_id,width,height):
         p,data=self.load(model_id)
         if type(width) is not int or type(height) is not int or not 1<=width<=8192 or not 1<=height<=8192:raise ValueError('Canvas width and height must be integers from 1 to 8192')
@@ -552,6 +614,10 @@ TOOLS={
 'live2d_model_layer':('Import one independently painted complete part after MAIN-session native image creation/review; complete_part=true attests to complete hidden backing and refuses flat portrait slices. This is an attestation, not automated proof. Preserve hidden backing and neutral identity; do not treat interlocked portrait slices as complete parts. Names are unique per model. Parts are either full-canvas PNGs sharing one canvas size, or cropped PNGs with integer x and y placement on that canvas. For an opaque single-flat-colour image, supply key_color as [R,G,B] or [] to detect from corners; the tool performs a conservative cutout and returns a before/after preview. trim requires x and y. For a same-canvas reference edit set same_canvas_edit=true and reference_path to verify and correct high-confidence drift; low confidence preserves its coordinates and requests a nudge.',{**M,'name':S,'role':S,'source_path':S,'review_note':S,'x':{'type':'integer'},'y':{'type':'integer'},'key_color':{'type':'array','items':{'type':'integer'}},'tolerance':{'type':'integer'},'softness':{'type':'integer'},'trim':{'type':'boolean'},'complete_part':{'type':'boolean'},'aligned_to_reference':{'type':'boolean'},'same_canvas_edit':{'type':'boolean'},'reference_path':{'type':'string'}},['model_id','name','role','source_path','review_note','complete_part'],'layer'),
 'live2d_check_parts':('Check the imported, placed parts before rigging with deterministic pixel tests: slices of one flat picture instead of complete parts, hollow parts, painted checkerboard instead of transparency, cutout-colour fringe, faint haze, the same content in two parts, empty parts and, with reference_path (the approved full picture on the same canvas), whether the reassembled parts reproduce it, plus an original / reassembled / difference sheet to look at. Findings are evidence to inspect; passing is not visual approval.',{**M,'reference_path':S},['model_id'],'check_parts'),
 'live2d_clean_part':('Clean one imported, placed part against the approved full picture with deterministic steps (no model is called): nudge = shift up to 4 pixels if that clearly matches the picture better; restore_original = put the approved painting back wherever the part still nearly matches it, leaving invented hidden areas alone; clean_fringe = remove faint specks and bright edge halos; bleed_colour = spread edge colour into transparent pixels so mesh edges do not darken. Default runs all four in that order. Returns what each step changed and a preview image; nothing is replaced unless apply is true, and the earlier file is kept. Check the parts again afterwards.',{**M,'name':S,'reference_path':S,'steps':{'type':'array','items':{'type':'string','enum':['nudge','restore_original','clean_fringe','bleed_colour']}},'apply':{'type':'boolean'}},['model_id','name','reference_path'],'clean_part'),
+'live2d_make_closeup':('Write an enlarged crop of the approved picture around named placed layers (for example both eyes) or a box, for generating small parts that come back poorly from the full canvas. aspect: 16:9 for both eyes, 3:4 for face or mouth, 1:1. Returns the crop file, its box, a closeup_id and the framing instruction to give the image model.',{**M,'reference_path':S,'names':{'type':'array','items':S},'box':{'type':'array','items':{'type':'number'}},'aspect':{'type':'string','enum':['16:9','3:4','1:1','4:3']},'scale':{'type':'number'}},['model_id','reference_path'],'make_closeup'),
+'live2d_closeup_to_canvas':('Map a part that was generated from a close-up (live2d_make_closeup) back to its place on the full canvas. Refuses a result whose shape differs from the close-up, which means the model reframed it. Returns a PNG to import with live2d_model_layer.',{**M,'closeup_id':S,'source_path':S},['model_id','closeup_id','source_path'],'closeup_to_canvas'),
+'live2d_hidden_reference':('Write a copy of the approved picture with some placed layers painted out in a flat key colour (hide), optionally showing another layer such as the face base under them (under). Give it to the image model before generating what lies behind those parts, such as back hair behind the bangs.',{**M,'reference_path':S,'hide':{'type':'array','items':S},'under':S},['model_id','reference_path','hide'],'hidden_reference'),
+'live2d_fit_back_hair':('Compare a generated back-hair layer with the head (head_names: the placed face and bangs layers). If it is wider than 1.15x or narrower than 0.75x the head, or off centre by more than 0.15x the head width, rescale it to the head width and centre it. Returns the measures and a preview; replaces the layer only when apply is true.',{**M,'name':S,'head_names':{'type':'array','items':S},'apply':{'type':'boolean'}},['model_id','name','head_names'],'fit_back_hair'),
 'live2d_default_layout':('Propose or apply rough role-based placement from the actual face bounds and requested head count when no reference is available. Inspect the composite; defaults are not visual acceptance.',{**M,'head_count':{'type':'number'},'apply':{'type':'boolean'}},['model_id'],'default_layout'),
 'live2d_register_layer':('Propose position and scale by bounded image matching against a full-figure reference. Applies a candidate only above the strict confidence threshold; inspect the composite and give a placement nudge if confidence is low.',{**M,'name':S,'reference_path':S,'threshold':{'type':'number'}},['model_id','name','reference_path'],'register_layer'),
 'live2d_set_canvas':('Set a shared neutral canvas without changing artwork; every placed part must fit.',{**M,'width':{'type':'integer'},'height':{'type':'integer'}},['model_id','width','height'],'set_canvas'),

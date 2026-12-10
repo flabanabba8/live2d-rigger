@@ -275,6 +275,27 @@ class ThroughTheModelStore(unittest.TestCase):
             self.assertTrue(app.check_parts(ident, str(root / 'reference.png'))['passed'])
             with self.assertRaises(ValueError):
                 app.clean_part(ident, name, str(root / 'reference.png'), ['sharpen'])
+            # close-up round trip through the store
+            shot = app.make_closeup(ident, str(root / 'reference.png'), names=[name], aspect='1:1', scale=3)
+            with Image.open(shot['path']) as big:
+                self.assertEqual(big.size, (shot['box'][2] * 3, shot['box'][3] * 3))
+                only_eye = big.convert('RGBA')
+                only_eye.putdata([px if abs(px[0] - EYE[0]) < 30 and abs(px[2] - EYE[2]) < 30 else (0, 0, 0, 0) for px in only_eye.getdata()])
+                only_eye.save(root / 'generated.png')
+            with Image.open(shot['path']) as opaque:  # the untouched crop still has the face behind the eye
+                opaque.save(root / 'opaque.png')
+            with self.assertRaises(ValueError):
+                app.closeup_to_canvas(ident, shot['closeup_id'], str(root / 'opaque.png'))
+            back = app.closeup_to_canvas(ident, shot['closeup_id'], str(root / 'generated.png'))
+            with Image.open(back['path']) as placed:
+                self.assertEqual(placed.size, SIZE)
+            Image.new('RGBA', (64, 64), (0, 0, 0, 0)).save(root / 'wrong.png')
+            with self.assertRaises(ValueError):
+                app.closeup_to_canvas(ident, shot['closeup_id'], str(root / 'wrong.png'))
+            hidden = app.hidden_reference(ident, str(root / 'reference.png'), ['bangs'], under='face')
+            self.assertTrue(Path(hidden['path']).is_file())
+            fit = app.fit_back_hair(ident, parts[0][0], ['face', 'bangs'])
+            self.assertIn('width_ratio', fit)
 
 
 if __name__ == '__main__':
