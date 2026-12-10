@@ -566,6 +566,10 @@ class Production:
                 vals=[base]*n
                 for i in range(n):
                     t=i/fps;depth=max((1-min(1,abs(t-b)/(dur/2))for b in times),default=0);vals[i]=base+(closed-base)*max(0,depth)
+            elif wave=='natural_blink':
+                from .speech import blink_times,blink_value
+                base=float(tr.get('open_value',1));closed=float(tr.get('closed_value',0));starts=blink_times(seconds,int(tr.get('seed',0)),float(tr.get('rate',1)))
+                starts=[t for t in starts if t+.25<seconds];vals=[closed+(base-closed)*blink_value(i/fps,starts) for i in range(n)];vals[0]=vals[-1]=base
             elif wave=='keys':
                 keys=tr.get('keys')
                 if not isinstance(keys,list)or len(keys)<2 or not all(isinstance(k,list)and len(k)==2 and all(type(x)in(int,float)for x in k)for k in keys)or any(b[0]<=a[0]for a,b in zip(keys,keys[1:])):raise ValueError('keys: [[seconds, value], ...] with increasing times')
@@ -576,7 +580,7 @@ class Production:
                     for a,b in zip(keys,keys[1:]):
                         if a[0]<=t<=b[0]:vals[i]=a[1]+(b[1]-a[1])*smooth((t-a[0])/(b[0]-a[0]));break
                 if abs(keys[0][1]-keys[-1][1])>1e-6 or keys[0][0]>0 or keys[-1][0]<seconds-1e-6:warnings.append('%s: keys do not start at 0 s and end at the full length with the same value, so the loop may jump'%pid)
-            else:raise ValueError('wave must be sine, blink or keys')
+            else:raise ValueError('wave must be sine, blink, natural_blink or keys')
             if ranges:
                 lo,hi=ranges[pid]
                 if any(v<lo-1e-9 or v>hi+1e-9 for v in vals):clamped.append({'parameter':pid,'range':[lo,hi]});vals=[min(hi,max(lo,v))for v in vals]
@@ -598,6 +602,28 @@ class Production:
         check=check_motion(str(folder/refs['DisplayInfo']),str(out),own_root=self.root)if refs.get('DisplayInfo')else None
         data.setdefault('changes',[]).append({'what':'wrote motion','name':name,'parameters':list(curves),'seconds':seconds,'used_as_idle':as_idle,'note':note});save(p/'model-project.json',data)
         return{'model_id':model_id,'motion':name,'file':'motions/'+out.name,'seconds':seconds,'parameters':list(curves),'values_limited_to_range':clamped,'warnings':warnings,'check':check,'used_as_idle':as_idle,'notice':'Written to the working copy only. Render it with live2d_render_clip (motion name) and look at the frames.'}
+    def lipsync_motion(self,model_id,name,audio_path,open_parameter='ParamMouthOpenY',form_parameter='ParamMouthForm',strength=1.0,note=''):
+        """Write a motion whose mouth follows a WAV recording (loudness and a rough vowel colour; not word-accurate)."""
+        from . import speech
+        source=Path(audio_path).expanduser()
+        if source.is_symlink() or not source.is_file() or source.suffix.lower()!='.wav' or source.stat().st_size>64*1024**2:raise ValueError('Provide a regular WAV file under 64 MB')
+        if type(strength) not in(int,float) or not .1<=strength<=2:raise ValueError('strength 0.1 to 2')
+        p,data=self.load(model_id);ranges=self._core_ranges(p,data) or {}
+        samples,rate=speech.read_wav(source);tracks=speech.mouth_tracks(samples,rate,30)
+        if tracks['seconds']<2:raise ValueError('The recording is shorter than 2 seconds')
+        seconds=round(tracks['seconds'],3);last=int(seconds*30)/30
+        def keys(rows,lo,hi,scale):
+            out=[[t,min(hi,max(lo,v*scale))] for t,v in rows if t<=last];out[0][1]=out[-1][1]=0.0 if lo<=0<=hi else lo
+            return out
+        lo,hi=ranges.get(open_parameter,(0,1));wanted=[{'parameter':open_parameter,'wave':'keys','keys':keys(tracks['open'],lo,hi,strength*hi)}]
+        used=[open_parameter]
+        if form_parameter and (not ranges or form_parameter in ranges):
+            flo,fhi=ranges.get(form_parameter,(-1,1));wanted.append({'parameter':form_parameter,'wave':'keys','keys':keys(tracks['form'],flo,fhi,min(abs(flo),abs(fhi)) or 1)});used.append(form_parameter)
+        result=self.write_motion(model_id,name,wanted,seconds=last,fps=30,as_idle=False,note=note or 'mouth from '+source.name)
+        loud=[v for _t,v in tracks['open']]
+        result.update({'audio_seconds':seconds,'mouth_open_share':round(sum(1 for v in loud if v>.15)/len(loud),3),'parameters':used,
+                       'notice':'The mouth follows loudness and a rough vowel colour only; it does not know the words. Render it with live2d_render_clip and watch it against the audio.'})
+        return result
     def _motion_arg(self,folder,settings,name):
         if name in('standard','rest'):return name
         if name is None:
@@ -644,6 +670,7 @@ TOOLS={
 'live2d_rebuild_prototype':('Rebuild an experimental prototype using the current built-in authoring recipe after an observed geometry issue, preserving earlier builds. Render the same motion and compare; rebuilding does not guarantee a visual fix.',{**M,'timeout_seconds':{'type':'integer','minimum':1,'maximum':900}},['model_id'],'rebuild_prototype'),
 'live2d_check_rig_domains':('Evaluate each actual Core parameter at minimum, default and maximum, check finite geometry and report movement. This does not review intermediate poses or visual quality.',M,['model_id'],'check_domains'),
 'live2d_check_rig_shapes':('Check a built or opened model through the official Cubism Core for two defects a still picture hides: eye parts (iris, eye white) that still show with the eyes closed or mouth interior that shows with the mouth closed, counted in pixels from the render; and meshes that turn inside out at a parameter end or a head-angle corner. Also reports the largest stretch per pose. Parts are picked by drawable name and anything it could not check is listed. Findings are evidence to look at in a render; passing is not visual approval.',M,['model_id'],'check_shapes'),
+'live2d_lipsync_motion':('Write a motion in which the mouth follows a voice recording (uncompressed WAV, 2 to 60 seconds): opening follows loudness in the voice band, and mouth form goes wide or round from a rough vowel cue when the model has that parameter. It does not recognise words, so this is lip flap matched to the audio, not exact lip sync. The motion is added to the working copy, not set as idle.',{**M,'name':S,'audio_path':S,'open_parameter':S,'form_parameter':S,'strength':{'type':'number'},'note':S},['model_id','name','audio_path'],'lipsync_motion'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),
