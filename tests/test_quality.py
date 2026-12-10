@@ -294,6 +294,15 @@ class ThroughTheModelStore(unittest.TestCase):
                 app.closeup_to_canvas(ident, shot['closeup_id'], str(root / 'wrong.png'))
             hidden = app.hidden_reference(ident, str(root / 'reference.png'), ['bangs'], under='face')
             self.assertTrue(Path(hidden['path']).is_file())
+            with self.assertRaisesRegex(ValueError, 'exactly one other'):
+                app.clean_part(ident, 'bangs', str(root / 'reference.png'), steps=['remove_double_cover'])
+            with self.assertRaisesRegex(ValueError, 'other names placed layers'):
+                app.clean_part(ident, 'bangs', str(root / 'reference.png'), steps=['remove_double_cover'], other='nope')
+            cut = app.clean_part(ident, parts[0][0], str(root / 'reference.png'), steps=['remove_double_cover'], other='bangs')
+            self.assertEqual((cut['steps'][0]['other'], cut['applied']), ('bangs', False))
+            self.assertGreater(cut['steps'][0]['removed_pixels'], 0)  # the back hair lies under the bangs in the fixture
+            skin = app.clean_part(ident, 'face', str(root / 'reference.png'), steps=['match_skin'], other=['bangs'])
+            self.assertIn('applied', skin['steps'][0])
             fit = app.fit_back_hair(ident, parts[0][0], ['face', 'bangs'])
             self.assertIn('width_ratio', fit)
             turn_plan = app.plan_head_turn(ident)

@@ -662,7 +662,7 @@
     },
     {
       "name": "live2d_clean_part",
-      "description": "Clean one imported, placed part against the approved full picture with deterministic steps (no model is called): nudge = shift up to 4 pixels if that clearly matches the picture better; restore_original = put the approved painting back wherever the part still nearly matches it, leaving invented hidden areas alone; clean_fringe = remove faint specks and bright edge halos; bleed_colour = spread edge colour into transparent pixels so mesh edges do not darken. Default runs all four in that order. Returns what each step changed and a preview image; nothing is replaced unless apply is true, and the earlier file is kept. Check the parts again afterwards.",
+      "description": "Clean one imported, placed part against the approved full picture with deterministic steps (no model is called): nudge = shift up to 4 pixels if that clearly matches the picture better; restore_original = put the approved painting back wherever the part still nearly matches it, leaving invented hidden areas alone; clean_fringe = remove faint specks and bright edge halos; bleed_colour = spread edge colour into transparent pixels so mesh edges do not darken. Default runs all four in that order. Four more steps run only when named, with the layers they compare against in other: cover_iris (name is the eye white, other the iris: extends the white under the whole iris so clipping never flattens it), remove_double_cover (other is the part in front: cuts away what it already paints, such as side hair repeating the bangs), match_ring_colour (other is the part underneath: removes a pale or dark halo around an eye or mouth patch), match_skin (shifts a regenerated face to the approved picture\u2019s skin tone; other lists features to ignore, such as eyes, mouth and hair). Returns what each step changed and a preview image; nothing is replaced unless apply is true, and the earlier file is kept. Check the parts again afterwards.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -683,12 +683,25 @@
                 "nudge",
                 "restore_original",
                 "clean_fringe",
-                "bleed_colour"
+                "bleed_colour",
+                "cover_iris",
+                "remove_double_cover",
+                "match_ring_colour",
+                "match_skin"
               ]
             }
           },
           "apply": {
             "type": "boolean"
+          },
+          "other": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
