@@ -62,7 +62,53 @@ def _subject_bounds(image,np):
     return (int(xs.min()),int(ys.min()),int(xs.max())+1,int(ys.max())+1)
 
 
+def _match(ref, tile, x, y, np, limit=40):
+    """Share of the tile's opaque pixels that match the reference within `limit`, and the mean colour
+    offset of those that do. A capped measure: something lying over the part cannot drag it down far."""
+    x0,y0=max(0,x),max(0,y);x1,y1=min(ref.width,x+tile.width),min(ref.height,y+tile.height)
+    if x1-x0<2 or y1-y0<2:return 0.,[0.,0.,0.]
+    t=np.asarray(tile.crop((x0-x,y0-y,x1-x,y1-y))).astype(np.int16);r=np.asarray(ref.crop((x0,y0,x1,y1))).astype(np.int16)
+    solid=t[:,:,3]>200
+    if solid.sum()<4:return 0.,[0.,0.,0.]
+    delta=t[:,:,:3]-r;close=solid&(np.abs(delta).max(axis=2)<limit)
+    offset=delta[close].mean(axis=0) if close.any() else np.zeros(3)
+    return float(close.sum())/float(solid.sum()),[round(float(v),1) for v in offset]
+
+
+def _inspect_fit(ref, part_crop, x, y, scale, np):
+    """After the fit: how much of the part really matches, and whether its colour drifted."""
+    size=(max(2,round(part_crop.width*scale)),max(2,round(part_crop.height*scale)))
+    tile=part_crop.resize(size,Image.Resampling.LANCZOS)
+    share,offset=_match(ref,tile,x,y,np)
+    out={'matching_fraction':round(share,4),'matched_pixels':int(share*int((np.asarray(tile.getchannel('A'))>200).sum())),'colour_offset':offset}
+    if max(abs(v) for v in offset)>12:
+        out['colour_notice']='Where it matches, the part is offset in colour from the picture by %s (RGB). live2d_clean_part can restore the approved colours.'%offset
+    return out
+
+
 def register(reference, part, role='', threshold=.90):
+    """Fit the part upright; if much of it still does not match, try it turned and report a tilt."""
+    result=_register(reference,part,role,threshold)
+    if result['matching_fraction']>=.9:return result
+    best=None
+    better=lambda new,old:new['score']>=old['score']-.01 and (new['matching_fraction']>old['matching_fraction']+.08 or new['matched_pixels']>1.3*old['matched_pixels'])
+    for angle in (-12,-8,-4,4,8,12):
+        turned=part.convert('RGBA').rotate(angle,Image.Resampling.BICUBIC,expand=True)
+        try:other=_register(reference,turned,role,threshold)
+        except ValueError:continue
+        if best is None or other['matched_pixels']>best[1]['matched_pixels']:best=(angle,other)
+    if best and better(best[1],result):
+        for angle in (best[0]-2,best[0]+2):
+            turned=part.convert('RGBA').rotate(angle,Image.Resampling.BICUBIC,expand=True)
+            try:other=_register(reference,turned,role,threshold)
+            except ValueError:continue
+            if other['matched_pixels']>best[1]['matched_pixels']:best=(angle,other)
+        result.update({'accepted':False,'tilt_degrees':best[0],'matching_fraction_if_turned':best[1]['matching_fraction'],'score_if_turned':best[1]['score'],
+                       'tilt_notice':'The part fits the picture clearly better turned by %d degrees (counter-clockwise positive). Placement cannot rotate a part: fix the art or regenerate it upright, then register again.'%best[0]})
+    return result
+
+
+def _register(reference, part, role='', threshold=.90):
     np=_numpy()
     if not 0<=threshold<=1:raise ValueError('Registration confidence threshold must be between 0 and 1')
     ref=reference.convert('RGB');rgba=part.convert('RGBA');box=rgba.getchannel('A').getbbox()
@@ -93,4 +139,5 @@ def register(reference, part, role='', threshold=.90):
         yy,xx=np.unravel_index(int(np.argmax(scores)),scores.shape);candidate=(float(scores[yy,xx]),x0+int(xx),y0+int(yy),float(scale))
         if best_full is None or candidate[0]>best_full[0]:best_full=candidate
     score,x,y,scale=best_full or best
-    return {'score':round(score,4),'threshold':threshold,'accepted':bool(score>=threshold),'x':round(x-box[0]*scale,3),'y':round(y-box[1]*scale,3),'scale':round(scale,5),'visible_box':[round(x),round(y),round(x+part_crop.width*scale),round(y+part_crop.height*scale)],'notice':'Similarity is only a proposal; inspect the reassembled character. Low scores require a plain-words placement nudge.'}
+    detail=_inspect_fit(ref,part_crop,round(x),round(y),scale,np)
+    return {**detail,'score':round(score,4),'threshold':threshold,'accepted':bool(score>=threshold),'x':round(x-box[0]*scale,3),'y':round(y-box[1]*scale,3),'scale':round(scale,5),'visible_box':[round(x),round(y),round(x+part_crop.width*scale),round(y+part_crop.height*scale)],'notice':'Similarity is only a proposal; inspect the reassembled character. Low scores require a plain-words placement nudge.'}

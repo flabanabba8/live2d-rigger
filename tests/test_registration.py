@@ -25,3 +25,18 @@ class RegistrationTests(unittest.TestCase):
         result=module.register(ref.convert('RGB'),part,threshold=.8)
         self.assertTrue(result['accepted'],result)
         self.assertAlmostEqual(result['x'],38,delta=2);self.assertAlmostEqual(result['y'],24,delta=2);self.assertAlmostEqual(result['scale'],1.3,delta=.1)
+
+    def test_fit_reports_match_share_tilt_and_colour_drift(self):
+        try:import numpy
+        except ImportError:self.skipTest('NumPy unavailable')
+        art=Image.new('RGBA',(60,40),(0,0,0,0));d=ImageDraw.Draw(art)
+        d.rectangle((4,6,55,33),fill=(30,90,150,255));d.rectangle((4,6,55,12),fill=(240,180,40,255));d.rectangle((40,14,55,33),fill=(200,40,60,255))
+        ref=Image.new('RGBA',(160,140),(240,230,220,255));ref.alpha_composite(art,(50,50));ref=ref.convert('RGB')
+        straight=module.register(ref,art,threshold=.8)
+        self.assertGreater(straight['matching_fraction'],.9);self.assertNotIn('tilt_degrees',straight);self.assertNotIn('colour_notice',straight)
+        tilted=module.register(ref,art.rotate(-9,Image.Resampling.BICUBIC,expand=True),threshold=.5)
+        self.assertAlmostEqual(tilted.get('tilt_degrees',0),9,delta=2,msg=str(tilted));self.assertFalse(tilted['accepted'])
+        drifted=Image.eval(art,lambda v:v).copy();px=numpy.asarray(drifted).astype(numpy.int16);px[:,:,:3]=numpy.clip(px[:,:,:3]+20,0,255)
+        drifted=Image.fromarray(px.astype(numpy.uint8),'RGBA')
+        result=module.register(ref,drifted,threshold=.5)
+        self.assertIn('colour_notice',result,result)
