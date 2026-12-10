@@ -155,6 +155,54 @@ class PlantedDefects(unittest.TestCase):
         found = gates(quality.check_parts(self.parts + [rear])[0])
         self.assertNotIn('hair_skin_shared_pixels', found)
 
+    def test_soft_part_over_others_is_not_an_ownership_error(self):
+        blush = layer(lambda d: d.ellipse((90, 150, 150, 200), fill=(255, 120, 140, 120)))  # half-transparent, on top
+        parts = self.parts + [('blush', 'blush', blush)]
+        reference = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+        for _n, _r, image in parts:
+            reference.alpha_composite(image)
+        report, _ = quality.check_parts(parts, reference)
+        self.assertEqual(report['findings'], [])
+
+    def test_notch_in_the_chin_is_caught(self):
+        face = self.parts[1][2].copy()
+        box = face.getbbox()
+        middle = (box[0] + box[2]) // 2
+        ImageDraw.Draw(face).rectangle((middle - 1, box[3] - 9, middle + 1, box[3]), fill=(0, 0, 0, 0))
+        report, _ = quality.check_parts(self.replace('face', face))
+        self.assertIn('face_notch', gates(report))
+
+    def test_back_hair_with_a_head_shaped_hole_is_caught(self):
+        back = self.parts[0][2].copy()
+        box = self.parts[1][2].getbbox()
+        ImageDraw.Draw(back).ellipse((box[0] + 4, box[1] + 30, box[2] - 4, box[3] - 4), fill=(0, 0, 0, 0))
+        report, _ = quality.check_parts(self.replace(self.parts[0][0], back))
+        self.assertIn('back_hair_hole', gates(report))
+
+    def test_lash_taller_than_the_eye_and_missing_parts_are_reported(self):
+        white = layer(lambda d: d.ellipse((90, 120, 120, 132), fill=(250, 250, 255, 255)))
+        lash = layer(lambda d: d.rectangle((90, 100, 120, 126), fill=(20, 20, 30, 255)))
+        parts = self.parts + [('sclera_l', 'eye white', white), ('lash_upper_l', 'lash', lash)]
+        self.assertIn('lash_taller_than_eye', gates(quality.check_parts(parts)[0]))
+        plain = quality.check_parts(self.parts)[0]
+        self.assertTrue(any(line.startswith('lash_taller_than_eye') for line in plain['not_checked']))
+        self.assertTrue(any('approved picture' in line for line in plain['not_checked']))
+
+    def test_local_patch_and_hole_in_the_assembly_are_caught(self):
+        face = self.parts[1][2].copy()
+        ImageDraw.Draw(face).rectangle((100, 160, 118, 178), fill=(60, 200, 90, 255))  # small repaint: under 3% of the picture
+        report, _ = quality.check_parts(self.replace('face', face), self.reference)
+        self.assertIn('assembly_patch', gates(report))
+        self.assertNotIn('assembly_differs', gates(report))
+
+    def test_part_made_up_outside_the_character_is_caught(self):
+        cut_out = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+        for _n, _r, image in self.parts:
+            cut_out.alpha_composite(image)
+        extra = layer(lambda d: d.rectangle((2, 2, 30, 30), fill=(200, 30, 200, 255)))
+        report, _ = quality.check_parts(self.parts + [('ribbon', 'accessory', extra)], cut_out)
+        self.assertIn('part_not_in_picture', gates(report))
+
     def test_shifted_part_changes_the_assembly(self):
         face = Image.new('RGBA', SIZE, (0, 0, 0, 0))
         face.alpha_composite(self.parts[1][2].crop((0, 0, SIZE[0] - 30, SIZE[1])), (30, 0))

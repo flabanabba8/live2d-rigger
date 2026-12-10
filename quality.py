@@ -142,11 +142,12 @@ def check_part(name, role, placed, np=None):
             finding('key_colour_fringe', 'Green or magenta from the cutout key remains along the edge (heuristic; ignore for a character in those colours).', spill)
 
     haze = float((visible & (alpha < 48)).sum()) / float(max(1, opaque.sum()))
-    if opaque.any() and haze > 0.5:
+    if opaque.sum() >= 200 and haze > 0.5 and not _words(name, role) & SOFT:
         finding('faint_haze', 'A large faint veil surrounds the part; it will show as a ghost when the part moves.', haze)
 
     holes = _enclosed_holes(opaque, np) if opaque.any() else 0.0
-    if any(word in role_l for word in HEAVY) and holes > 0.02:
+    # gaps between an arm and the torso are real holes in a body part, so it gets a wider limit
+    if any(word in role_l for word in HEAVY) and holes > (0.12 if any(word in role_l for word in ('body', 'torso')) else 0.02):
         finding('hollow_part', 'The part has transparent holes where other features were cut out; a complete part is painted solid underneath.', holes)
 
     return {'measures': {'coverage': round(coverage, 5), 'key_fringe': round(spill, 4), 'haze': round(haze, 4),
@@ -199,6 +200,7 @@ def check_overlap(parts, np=None):
 
 HAIR = {'hair', 'bang', 'fringe', 'tail', 'twintail', 'ponytail', 'bun', 'ahoge', 'lock', 'sidelock', 'braid'}
 SKIN = {'face', 'skin', 'neck', 'ear', 'body', 'torso', 'arm', 'hand', 'leg'}
+SOFT = {'blush', 'shadow', 'highlight', 'glow', 'shine', 'cheek'}  # parts that are meant to be faint
 EYE_WHITE = {'sclera', 'eyewhite', 'white'}
 
 
@@ -301,8 +303,9 @@ def check_ownership(parts, reference, np=None, margin=14):
     ref_solid = np.asarray(reference.convert('RGBA'))[:, :, 3] > 200
     arrays = [(name, np.asarray(image.convert('RGBA'))) for name, _role, image in parts]
     limit = max(150, int(0.0002 * canvas[0] * canvas[1]))
-    top = np.full(canvas[::-1], -1, np.int32)
+    top = np.full(canvas[::-1], -1, np.int32)  # the last part that paints anything here, if it is opaque
     for index, (_name, data) in enumerate(arrays):
+        top[data[:, :, 3] > 8] = -1  # a soft part over the others blends with them: nothing to judge
         top[data[:, :, 3] > 200] = index
     errors = {}
 
@@ -329,7 +332,7 @@ def check_ownership(parts, reference, np=None, margin=14):
                                  'message': 'Here the part underneath matches the approved picture better than the part drawn over it: '
                                             'the front part contains pixels that belong to the other, or the two are in the wrong order.'})
     findings.sort(key=lambda f: -f['value'])
-    return findings[:8]
+    return findings
 
 
 def check_outside(parts, reference, np=None):
@@ -393,6 +396,217 @@ def check_structure(parts, np=None, slack=4):
     return findings
 
 
+from PIL import ImageFilter
+
+HIDDEN = {'closed', 'inside', 'cavity', 'tongue', 'teeth', 'tooth', 'mask', 'clip', 'under', 'underlay', 'back', 'lid',
+          'shadow', 'highlight', 'blush', 'open', 'pout', 'smile'}  # parts that need not show in the rest picture
+NOT_FACE = {'mask', 'line', 'paint', 'shadow', 'tone', 'eye', 'blush', 'side', 'pose'}
+
+
+def _grow(mask, radius, np):
+    """Dilate (radius > 0) or erode (radius < 0) a boolean mask with a square window."""
+    if not radius:
+        return mask
+    image = Image.fromarray((mask * 255).astype(np.uint8))
+    size = 2 * abs(int(radius)) + 1
+    image = image.filter(ImageFilter.MaxFilter(size) if radius > 0 else ImageFilter.MinFilter(size))
+    return np.asarray(image) > 127
+
+
+def _largest_blob(mask, np):
+    """Approximate pixel area of the largest connected region of a boolean mask (8-connected)."""
+    h, w = mask.shape
+    step = max(1, -(-max(h, w) // 256))
+    small = _small(mask, np)
+    cells = [tuple(c) for c in np.argwhere(small)]
+    todo, best = set(cells), 0
+    while todo:
+        stack, area = [todo.pop()], 0
+        while stack:
+            y, x = stack.pop()
+            area += 1
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    near = (y + dy, x + dx)
+                    if near in todo:
+                        todo.remove(near)
+                        stack.append(near)
+        best = max(best, area)
+    if step == 1:
+        return best
+    return min(int(mask.sum()), best * step * step)
+
+
+def _fill_holes(solid, np):
+    """Solid plus every transparent region the solid walls in (at reduced size; returns a small mask pair)."""
+    small = _small(solid, np)
+    reach = np.zeros_like(small)
+    reach[0, :] = ~small[0, :]; reach[-1, :] = ~small[-1, :]
+    reach[:, 0] |= ~small[:, 0]; reach[:, -1] |= ~small[:, -1]
+    for _ in range(small.size):
+        grown = reach.copy()
+        grown[1:, :] |= reach[:-1, :]; grown[:-1, :] |= reach[1:, :]
+        grown[:, 1:] |= reach[:, :-1]; grown[:, :-1] |= reach[:, 1:]
+        grown &= ~small
+        if (grown == reach).all():
+            break
+        reach = grown
+    return small, ~small & ~reach
+
+
+def check_assembly_local(parts, reference, np=None):
+    """Local faults a whole-picture fraction hides: one patch that differs, or one hole walled in by
+    parts where the picture is solid. Limits scale from live2d-forge's orig_rest_fidelity gate
+    (1050 and 750 pixels on a 1024 square)."""
+    np = np or _numpy()
+    canvas = parts[0][2].size
+    composite = Image.new('RGBA', canvas, (0, 0, 0, 0))
+    for _name, _role, image in parts:
+        composite.alpha_composite(image.convert('RGBA'))
+    comp = np.asarray(composite)
+    ref = np.asarray(reference.convert('RGBA'))
+    area = canvas[0] * canvas[1]
+    ref_solid = _grow(ref[:, :, 3] > 230, -max(1, round(4 * canvas[0] / 1024)), np)
+    differs = np.sqrt(((comp[:, :, :3].astype(np.float32) - ref[:, :, :3]) ** 2).sum(axis=2)) > 45
+    patch = _largest_blob(differs & ref_solid & (comp[:, :, 3] > 180), np)
+    small, holes = _fill_holes(comp[:, :, 3] > 120, np)
+    step = max(1, -(-max(comp.shape[:2]) // 256))
+    hole_mask = np.kron(holes, np.ones((step, step), bool))[:comp.shape[0], :comp.shape[1]] if step > 1 else holes
+    hole = _largest_blob(hole_mask & (ref[:, :, 3] > 220) & (comp[:, :, 3] <= 120), np)
+    findings = []
+    if patch > 0.001 * area:
+        findings.append({'gate': 'assembly_patch', 'value': patch,
+                         'message': 'One connected area of the reassembly differs from the approved picture (a repainted or misplaced area), in pixels.'})
+    if hole > 0.0007 * area:
+        findings.append({'gate': 'assembly_hole', 'value': hole,
+                         'message': 'A hole between the parts shows through where the approved picture is solid, in pixels.'})
+    return {'measures': {'largest_patch': patch, 'largest_hole': hole}, 'findings': findings}
+
+
+def check_unsupported(parts, reference, np=None):
+    """A part that is neither inside the character nor matched by the picture's colours was made up by
+    the image model. Parts hidden at rest by design are skipped by name."""
+    np = np or _numpy()
+    ref = np.asarray(reference.convert('RGBA'))
+    if (ref[:, :, 3] < 8).mean() <= 0.02:
+        return [], ['part_not_in_picture: needs an approved picture with a transparent background']
+    inside = ref[:, :, 3] > 8
+    findings = []
+    for name, role, image in parts:
+        if _words(name, role) & HIDDEN:
+            continue
+        data = np.asarray(image.convert('RGBA'))
+        mask = data[:, :, 3] > 64
+        size = int(mask.sum())
+        if size < 30:
+            continue
+        overlap = float((mask & inside).sum()) / size
+        similar = np.abs(data[:, :, :3].astype(np.int16) - ref[:, :, :3]).max(axis=2) < 40
+        support = float((mask & inside & similar).sum()) / size
+        if overlap < 0.15 and support < 0.04:
+            findings.append({'gate': 'part_not_in_picture', 'part': name, 'value': round(overlap, 4),
+                             'message': 'This part lies outside the character and its colours are not in the approved picture: it was invented or misplaced.'})
+    return findings, []
+
+
+def _pick(parts, np, want, avoid=frozenset()):
+    """Indexes of parts whose name has every word group in want and none in avoid."""
+    found = []
+    for index, (name, role, _image) in enumerate(parts):
+        words = _words(name, role)
+        if all(words & group for group in want) and not words & avoid:
+            found.append(index)
+    return found
+
+
+def check_named(parts, reference=None, np=None):
+    """Checks that need to know which part is the face, the back hair, a lash or an eye white. They go
+    by whole words in part names. A check whose parts are missing is listed as not checked: it never
+    counts as a pass. Limits scale from live2d-forge (backhair_center_hole, chin_notches, eyelash bloat)."""
+    np = np or _numpy()
+    findings, not_checked = [], []
+    alphas = [np.asarray(image.convert('RGBA'))[:, :, 3] for _n, _r, image in parts]
+    scale = parts[0][2].size[0] / 1024.0
+    faces = _pick(parts, np, [{'face'}], NOT_FACE)
+    face = max(faces, key=lambda i: int((alphas[i] > 100).sum())) if faces else None
+    back = [i for i in _pick(parts, np, [HAIR, {'back', 'rear'}])]
+    if face is None or not back:
+        not_checked.append('back_hair_hole: needs a part named as the face and one named as back hair')
+    else:
+        head = alphas[face] > 100
+        for i in _pick(parts, np, [{'neck'}], NOT_FACE | {'body', 'torso', 'base'}):
+            head = head | (alphas[i] > 100)
+        hair = np.zeros_like(head)
+        for i in back:
+            hair |= alphas[i] > 80
+        backing = hair.copy()  # any other part behind the face (a head backing) also closes the hole
+        for i in range(face):
+            if not _words(parts[i][0], parts[i][1]) & {'neck', 'body', 'torso'}:
+                backing |= alphas[i] > 80
+        ys = np.where((alphas[face] > 100).any(axis=1))[0]
+        top = ys[0] + int(0.10 * (ys[-1] - ys[0]))
+        pad = int(15 * scale)
+        hole = span = 0
+        for y in range(top, head.shape[0]):
+            hx, bx = np.where(head[y])[0], np.where(hair[y])[0]
+            if len(bx) < 4 or len(hx) < 10 or not (bx[0] < hx[0] + pad and bx[-1] > hx[-1] - pad):
+                continue
+            row = head[y, bx[0]:bx[-1] + 1]
+            span += int(row.sum())
+            hole += int((row & ~backing[y, bx[0]:bx[-1] + 1]).sum())
+        value = hole / span if span else 0.0
+        if value > 0.12:
+            findings.append({'gate': 'back_hair_hole', 'part': parts[back[0]][0], 'value': round(value, 4),
+                             'message': 'The back hair has a head-shaped hole behind the face. It shows as soon as the head turns; paint it solid.'})
+    if face is None:
+        not_checked.append('face_notch: needs a part named as the face')
+    else:
+        solid = alphas[face] > 80
+        ys = np.where(solid.any(axis=1))[0]
+        k = max(2, round(7 * scale))
+        closed = _grow(_grow(solid, k, np), -k, np)
+        notch = closed & ~solid
+        notch[:ys[0] + int(0.78 * (ys[-1] - ys[0]))] = False
+        if reference is not None:
+            notch &= np.asarray(reference.convert('RGBA'))[:, :, 3] > 180
+        todo, value = set(map(tuple, np.argwhere(notch))), 0  # the largest single notch; edge roughness is many tiny ones
+        while todo:
+            stack, size = [todo.pop()], 0
+            while stack:
+                y, x = stack.pop()
+                size += 1
+                for near in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                    if near in todo:
+                        todo.remove(near)
+                        stack.append(near)
+            value = max(value, size)
+        if value > max(12, round(12 * scale * scale)):
+            findings.append({'gate': 'face_notch', 'part': parts[face][0], 'value': value,
+                             'message': 'The jaw or chin outline of the face part has a notch bitten out of it, in pixels.'})
+    lashes = _pick(parts, np, [{'lash', 'eyelash', 'lashes'}], {'lower', 'under'})
+    whites = _pick(parts, np, [EYE_WHITE])
+    pairs = []
+    for i in lashes:
+        stem = _words(parts[i][0]) - {'lash', 'eyelash', 'lashes', 'upper', 'eye', 'top'}
+        for j in whites:
+            if _words(parts[j][0]) - EYE_WHITE - {'eye'} == stem:
+                pairs.append((i, j))
+    if not pairs:
+        not_checked.append('lash_taller_than_eye: needs an upper lash part and an eye white with matching names')
+    for i, j in pairs:
+        lash, white = alphas[i] > 30, alphas[j] > 30
+        cols = np.where(white.sum(axis=0) >= 4)[0]
+        heights = lambda m, c: [int(np.where(m[:, x])[0][-1] - np.where(m[:, x])[0][0] + 1) for x in c]
+        lash_cols = [x for x in cols if lash[:, x].sum() >= 2]
+        if not len(cols) or not lash_cols:
+            continue
+        ratio = float(np.percentile(heights(lash, lash_cols), 90)) / max(6.0, float(np.percentile(heights(white, cols), 90)))
+        if ratio > 1.05:
+            findings.append({'gate': 'lash_taller_than_eye', 'part': parts[i][0], 'other': parts[j][0], 'value': round(ratio, 3),
+                             'message': 'The upper lash part is taller than the eye itself: it probably contains the lid crease, skin or the iris.'})
+    return findings, not_checked
+
+
 def sheet(reference, composite, delta, np=None, gain=5):
     """Original, reassembled parts, and their difference multiplied by `gain`, side by side."""
     np = np or _numpy()
@@ -424,6 +638,8 @@ def check_parts(parts, reference=None):
     report['overlap'], sliced = check_overlap(parts, np)
     report['findings'] += sliced
     report['findings'] += check_structure(parts, np)
+    named, report['not_checked'] = check_named(parts, reference, np)
+    report['findings'] += named
     images = {}
     if reference is not None:
         assembly = check_assembly(parts, reference, np)
@@ -431,8 +647,18 @@ def check_parts(parts, reference=None):
         report['findings'] += assembly['findings']
         report['findings'] += check_ownership(parts, reference, np)
         report['findings'] += check_outside(parts, reference, np)
+        local = check_assembly_local(parts, reference, np)
+        report['assembly'].update(local['measures'])
+        report['findings'] += local['findings']
+        unsupported, skipped = check_unsupported(parts, reference, np)
+        report['findings'] += unsupported
+        report['not_checked'] += skipped
         images['sheet'] = sheet(reference, assembly['composite'], assembly['delta'], np)
+    else:
+        report['not_checked'].append('assembly, ownership and stray paint: need the approved picture (reference_path)')
     report['passed'] = not report['findings']
     report['notice'] = ('No gate fired. This is not approval: look at the sheet and each part alone before rigging.'
                         if report['passed'] else 'Fix or explain each finding before rigging; several gates are heuristics.')
+    if report['not_checked']:
+        report['notice'] += ' Some checks did not run: see not_checked.'
     return report, images
