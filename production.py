@@ -676,11 +676,48 @@ class Production:
         if as_idle:
             backup=p/'backup'/('model3.original.json' if data.get('origin')=='existing' else model.parent.name+'-model3.original.json')
             if not backup.exists():backup.parent.mkdir(exist_ok=True);shutil.copyfile(model,backup)
-            settings=json.loads(backup.read_text());settings['FileReferences'].setdefault('Motions',{})['Idle']=[{'File':'motions/'+out.name}];model.write_text(json.dumps(settings,indent=2))
+            settings=json.loads(backup.read_text());settings['FileReferences'].setdefault('Motions',{})['Idle']=[{'File':'motions/'+out.name}]
+            for e in data.get('own_expressions',{}):settings['FileReferences'].setdefault('Expressions',[]).append({'Name':e,'File':'expressions/%s.exp3.json'%e})
+            model.write_text(json.dumps(settings,indent=2))
         from .motion import check_motion
         check=check_motion(str(folder/refs['DisplayInfo']),str(out),own_root=self.root)if refs.get('DisplayInfo')else None
         data.setdefault('changes',[]).append({'what':'wrote motion','name':name,'parameters':list(curves),'seconds':seconds,'used_as_idle':as_idle,'note':note});save(p/'model-project.json',data)
         return{'model_id':model_id,'motion':name,'file':'motions/'+out.name,'seconds':seconds,'parameters':list(curves),'values_limited_to_range':clamped,'warnings':warnings,'check':check,'used_as_idle':as_idle,'notice':'Written to the working copy only. Render it with live2d_render_clip (motion name) and look at the frames.'}
+    def write_expression(self,model_id,name,values,fade_in=0.3,fade_out=0.3,note=''):
+        """Author an exp3.json expression (a held face: parameter offsets) validated against the model's real parameters and ranges."""
+        p,data=self.load(model_id)
+        if not data.get('model_path'):raise ValueError('Open an existing model or build a model first')
+        if data.get('build_stale'):raise ValueError('Layers or placement changed; rebuild before writing an expression')
+        if not isinstance(name,str)or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,40}',name):raise ValueError('Expression name: letters, digits, - and _ only')
+        if not isinstance(values,list)or not 1<=len(values)<=40:raise ValueError('Give 1 to 40 parameter values')
+        if any(type(v)not in(int,float)or not 0<=v<=5 for v in(fade_in,fade_out)):raise ValueError('fade times 0 to 5 seconds')
+        model=p/data['model_path'];folder=model.parent;settings=json.loads(model.read_text());refs=settings['FileReferences']
+        cdi=json.loads((folder/refs['DisplayInfo']).read_text())if refs.get('DisplayInfo')else{};known={x['Id']for x in cdi.get('Parameters',[])}
+        ranges=self._core_ranges(p,data)
+        if ranges:known=set(ranges)
+        if not known:raise ValueError('The model lists no parameters to validate against')
+        rows=[];seen=set();outside=[]
+        for v in values:
+            if not isinstance(v,dict)or v.get('parameter')not in known:raise ValueError('Unknown parameter %r; inspect the model for real parameter ids'%(v.get('parameter')if isinstance(v,dict)else v))
+            pid=v['parameter'];blend=v.get('blend','Add')
+            if pid in seen:raise ValueError('%s is listed twice'%pid)
+            if blend not in('Add','Multiply','Overwrite')or type(v.get('value'))not in(int,float):raise ValueError('Each entry needs a numeric value and blend Add, Multiply or Overwrite')
+            if ranges:
+                lo,hi=ranges[pid]
+                if blend=='Overwrite'and not lo<=v['value']<=hi or blend=='Add'and abs(v['value'])>hi-lo:outside.append({'parameter':pid,'range':[lo,hi],'value':v['value'],'blend':blend})
+            seen.add(pid);rows.append({'Id':pid,'Value':float(v['value']),'Blend':blend})
+        if outside:raise ValueError('Values outside what the parameter can show: '+json.dumps(outside))
+        (folder/'expressions').mkdir(exist_ok=True);out=folder/'expressions'/(name+'.exp3.json')
+        if out.exists()and not data.get('own_expressions',{}).get(name):raise ValueError('An expression with this name already exists in the model; choose a new name (the original expressions are kept)')
+        listed=refs.get('Expressions',[])
+        if any(e.get('Name')==name for e in listed)and not data.get('own_expressions',{}).get(name):raise ValueError('The model already lists an expression named %s'%name)
+        backup=p/'backup'/('model3.original.json' if data.get('origin')=='existing' else model.parent.name+'-model3.original.json')
+        if not backup.exists():backup.parent.mkdir(exist_ok=True);shutil.copyfile(model,backup)
+        out.write_text(json.dumps({'Type':'Live2D Expression','FadeInTime':float(fade_in),'FadeOutTime':float(fade_out),'Parameters':rows},indent=2))
+        refs['Expressions']=[e for e in listed if e.get('Name')!=name]+[{'Name':name,'File':'expressions/'+out.name}];model.write_text(json.dumps(settings,indent=2))
+        data.setdefault('own_expressions',{})[name]=True;data.setdefault('changes',[]).append({'what':'wrote expression','name':name,'parameters':[r['Id']for r in rows],'note':note});save(p/'model-project.json',data)
+        return{'model_id':model_id,'expression':name,'file':'expressions/'+out.name,'parameters':rows,'range_checked':bool(ranges),
+               'notice':'Written to the working copy only and listed in its model3.json. Add is an offset from whatever the motion sets; Overwrite replaces it. Not rendered here: to see it, write a short keys motion holding the same values and render that with live2d_render_clip.'}
     def lipsync_motion(self,model_id,name,audio_path,open_parameter='ParamMouthOpenY',form_parameter='ParamMouthForm',strength=1.0,note=''):
         """Write a motion whose mouth follows a WAV recording (loudness and a rough vowel colour; not word-accurate)."""
         from . import speech
@@ -755,6 +792,7 @@ TOOLS={
 'live2d_plan_hair_physics':('For every placed hair layer, measure whether it hangs below the head and how far, and suggest which layers should get physics (with a starting frequency, damping and segment count) and which should only turn with the head. Also reports hair not attached to the head. A plan only; no physics file is written.',{**M,'face':S},['model_id'],'plan_hair_physics'),
 'live2d_record_sheet_review':('Record your own review of the parts comparison sheet (after live2d_check_parts with a reference, having looked at the sheet in the main session) in a fixed form: review = {scores: {fidelity, completeness, riggability} each 1-10, issues: [{severity: blocker|major|minor, category: draw_order|missing_piece|seam|colour_shift|edge_halo|foreign_pixels|misplaced|face_degraded|other, part, description}], summary}. The pass is decided here from the scores (all at least 7.5) and the absence of blocker or major issues, never from a pass flag. Serious issues are appended to a misses log as candidates for new pixel tests. Never record a review of a sheet you did not look at.',{**M,'review':{'type':'object'}},['model_id','review'],'record_sheet_review'),
 'live2d_pose_baseline':('Guard against unintended changes. The first call renders a fixed set of still poses of the built or opened model through the Cubism Core (neutral, blink, mouth, gaze, head turns and tilts: whichever its parameters allow) and records them as the baseline. Later calls render the same poses and report exactly which ones changed, in geometry or pixels, with a before / after / difference image for each. record_again accepts the current model as the new baseline and keeps the old one. A baseline records how the model is, not that it looks right.',{**M,'record_again':{'type':'boolean'}},['model_id'],'pose_baseline'),
+'live2d_write_expression':('Write a Cubism expression (exp3.json): a held face such as a smile or a frown, as a list of parameter values. values: [{parameter, value, blend}] with blend Add (offset from what the motion sets; the default), Multiply or Overwrite. Checked against the model\u2019s real parameter ids and ranges, saved in the working copy and listed in its model3.json; expressions the model already had are kept. Not rendered: hold the same values in a keys motion and render that to look at it.',{**M,'name':S,'values':{'type':'array','items':{'type':'object'}},'fade_in':{'type':'number'},'fade_out':{'type':'number'},'note':S},['model_id','name','values'],'write_expression'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

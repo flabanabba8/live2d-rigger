@@ -46,6 +46,17 @@ class Folds(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bridge.auto_view([[{'opacity': 0, 'positions': [0, 0, 1, 1, 2, 2]}]], 720, 1080)
 
+    def test_head_and_upper_views_follow_the_figure_not_a_fixed_canvas(self):
+        for scale in (1, 4):  # the same figure on a canvas four times the size gets the same framing, scaled
+            frame = [{'opacity': 1, 'positions': [v * scale for v in (300, 100, 700, 100, 700, 1700, 300, 1700)]}]
+            x, y, w, h = bridge.top_view(frame, 720, 1080, bridge.VIEWS['head'])
+            self.assertAlmostEqual(w / h, 720 / 1080, places=6)
+            self.assertAlmostEqual(x + w / 2, 500 * scale, places=3)
+            self.assertLess(y, 100 * scale)
+            self.assertAlmostEqual(h, 1600 * scale * 0.36 * 1.1, places=3)
+            ux, uy, uw, uh = bridge.top_view(frame, 720, 1080, bridge.VIEWS['upper'])
+            self.assertGreater(uh, h)
+
     def test_pose_set_only_uses_range_ends(self):
         self.assertTrue(all(abs(v) in (0, 0.5, 1) for _name, pose in bridge.POSES for v in pose.values()))
 

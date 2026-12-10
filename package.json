@@ -1,6 +1,6 @@
 {
   "name": "live2d-rigger",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "description": "Create and rig editable Live2D characters from a brief, open a model you already have, adjust hair and skirt physics on a copy, render motion before and after, and check model files for unsafe or missing references.",
   "license": "GPL-3.0-or-later",
   "private": true,

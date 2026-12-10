@@ -13,7 +13,7 @@ Needs Playwright for Python and any Chromium it can launch; ffmpeg for render.
 import argparse, functools, glob, hashlib, http.server, json, math, os, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 
-VIEWS = {'full': [-30, -30, 1040, 1700], 'upper': [60, 0, 840, 1260], 'head': [160, -20, 680, 980]}
+VIEWS = {'full': 1.0, 'upper': 0.62, 'head': 0.36}  # the share of the figure's height, from the top, that each view shows
 
 
 def _clean_env():
@@ -314,6 +314,23 @@ def auto_view(frames, width, height, margin=0.04):
     return [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2, w, h]
 
 
+def top_view(frame, width, height, share, margin=0.05):
+    """A camera box showing the top `share` of the figure at rest (its head for a small share),
+    shaped like the output and centred on the figure, whatever the canvas size."""
+    xs, ys = [], []
+    for mesh in frame:
+        if mesh['opacity'] > 0.01 and mesh.get('visible', True):
+            xs += mesh['positions'][::2]; ys += mesh['positions'][1::2]
+    if not xs or not all(math.isfinite(v) for v in xs + ys):
+        raise RuntimeError('The model has no visible, finite geometry to frame')
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    h = (y1 - y0) * share * (1 + 2 * margin)
+    w = h * width / height
+    if share >= 1 and w < (x1 - x0) * (1 + 2 * margin):
+        w = (x1 - x0) * (1 + 2 * margin); h = w * height / width
+    return [(x0 + x1) / 2 - w / 2, y0 - (y1 - y0) * share * margin, w, h]
+
+
 def poses(model, output, viewer, baseline=None, width=720, height=1080):
     """Render a fixed set of still poses (those whose parameters the model has, at the ends of their
     real ranges) and hash their pixels and Core geometry. With a baseline folder, list the poses that
@@ -382,10 +399,11 @@ def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, h
         doc = json.loads(Path(motion).read_text()); pose_at = lambda t: motion_pose(doc, t)
     s = Session(model, viewer, width, height)
     try:
-        bounds=VIEWS[view]
         if view=='full':
             canvas=s.page.evaluate('()=>({width:rig.core.canvasinfo.CanvasWidth,height:rig.core.canvasinfo.CanvasHeight})')
             w,h=canvas['width'],canvas['height'];bounds=[-.03*w,-.03*h,1.06*w,1.06*h]
+        else:
+            bounds=top_view(s.page.evaluate('()=>rig.frame({})'),width,height,VIEWS[view])
         s.page.evaluate('v=>rig.camera(v)', bounds)
         s.page.evaluate('rig.resetPhysics()')
         known=set(s.page.evaluate('()=>rig.parameters.map(p=>p.id)'))

@@ -87,6 +87,22 @@ class MotionTests(unittest.TestCase):
         self.app.write_motion(i,'alive',tracks[:1],seconds=4)
         (folder/'motions/orig.motion3.json').write_text('{}')
         with self.assertRaisesRegex(ValueError,'already exists'):self.app.write_motion(i,'orig',tracks[:1],seconds=4)
+    def test_write_expression_validates_registers_and_survives_a_new_idle_motion(self):
+        i=self.app.open_existing('Test idol',str(self.model))['model_id'];R={'ParamAngleX':(-30,30),'ParamHairL1':(-1,1)}
+        with self.assertRaisesRegex(ValueError,'Unknown parameter'):self.app.write_expression(i,'smile',[{'parameter':'ParamNope','value':1}])
+        with patch.object(self.app,'_core_ranges',return_value=R):
+            with self.assertRaisesRegex(ValueError,'outside'):self.app.write_expression(i,'smile',[{'parameter':'ParamHairL1','value':3,'blend':'Overwrite'}])
+            with self.assertRaisesRegex(ValueError,'twice'):self.app.write_expression(i,'smile',[{'parameter':'ParamHairL1','value':.1},{'parameter':'ParamHairL1','value':.2}])
+            r=self.app.write_expression(i,'smile',[{'parameter':'ParamHairL1','value':.5},{'parameter':'ParamAngleX','value':10,'blend':'Overwrite'}])
+        self.assertTrue(r['range_checked']);p,data=self.app.load(i);folder=(p/data['model_path']).parent
+        doc=json.loads((folder/'expressions/smile.exp3.json').read_text());self.assertEqual((doc['Type'],doc['Parameters'][1]),('Live2D Expression',{'Id':'ParamAngleX','Value':10.0,'Blend':'Overwrite'}))
+        listed=lambda:json.loads((folder/'M.model3.json').read_text())['FileReferences'].get('Expressions')
+        self.assertEqual(listed(),[{'Name':'smile','File':'expressions/smile.exp3.json'}])
+        self.app.write_expression(i,'smile',[{'parameter':'ParamHairL1','value':.2}]);self.assertEqual(len(listed()),1)  # rewriting your own does not list it twice
+        self.app.write_motion(i,'alive',[{'parameter':'ParamAngleX','wave':'sine','center':0,'amplitude':5,'cycles':1}],seconds=4)
+        self.assertEqual(listed(),[{'Name':'smile','File':'expressions/smile.exp3.json'}])  # setting a new idle motion keeps the expression listed
+        (folder/'expressions/orig.exp3.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError,'already exists'):self.app.write_expression(i,'orig',[{'parameter':'ParamHairL1','value':.2}])
     def test_write_motion_works_when_the_plugin_data_folder_lives_under_dot_hermes(self):
         # a normal Hermes install keeps plugin data under ~/.hermes; the plugin's own working copy must not count as a private path
         data = self.root / '.hermes' / 'profiles' / 'p' / 'plugin-data'; data.mkdir(parents=True)

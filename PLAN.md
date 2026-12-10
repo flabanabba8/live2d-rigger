@@ -39,8 +39,16 @@ move here. Coral Idol is the published example; the male orc may be published to
    release; 0.6.0 came out 2026-12-03. Port the rig sources in a copy, keep bb482b16 as the workspace
    pin until the port is proven. Gate: byte-identical `.moc3`, else Core vertex/render comparison and
    the owner's visual review, labelled unaccepted until then.
-5. Remaining workspace migrations, made generic here: visual regression, scripted review video,
-   data-driven sidecars, a shared Playwright Core harness, per-character camera presets.
+5. Workspace migrations, made generic here. Done 2026-12-10: visual regression (`live2d_pose_baseline`,
+   stills only), camera views that fit any figure, expressions from data (`live2d_write_expression`).
+   Already covered earlier: scripted review video (`live2d_render_clip` with a keys motion), motions and
+   physics from data, one shared Core session (`corebridge.Session`). Still to do: motion clips in the
+   pose baseline; a physics file written from `live2d_plan_hair_physics`.
+5b. Planners added 2026-12-10 from the similar-tools survey (head turn, blink, hair physics) return
+   numbers only. Turning them into a built rig needs the built-in prototype rig to compile, which it
+   does not against the workspace's Umamo checkout (older than 0.4.0); that waits on step 4. The
+   head-turn plan moves features inside a still head outline (see VERIFICATION 0.12.0) and needs
+   outline and ear motion before it is worth wiring in.
 6. Each public push: no Cubism Core or framework files, no Live2D sample files, no home paths or
    email, no VTS scripts or private notes. Re-run `claude plugin validate --strict`,
    `hermes plugins validate`, `../tools/check-plugin-workflows.py`, bump the version, and open a

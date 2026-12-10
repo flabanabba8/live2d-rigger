@@ -990,6 +990,42 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "live2d_write_expression",
+      "description": "Write a Cubism expression (exp3.json): a held face such as a smile or a frown, as a list of parameter values. values: [{parameter, value, blend}] with blend Add (offset from what the motion sets; the default), Multiply or Overwrite. Checked against the model\u2019s real parameter ids and ranges, saved in the working copy and listed in its model3.json; expressions the model already had are kept. Not rendered: hold the same values in a keys motion and render that to look at it.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "fade_in": {
+            "type": "number"
+          },
+          "fade_out": {
+            "type": "number"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "values"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
