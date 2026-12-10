@@ -971,6 +971,25 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "live2d_pose_baseline",
+      "description": "Guard against unintended changes. The first call renders a fixed set of still poses of the built or opened model through the Cubism Core (neutral, blink, mouth, gaze, head turns and tilts: whichever its parameters allow) and records them as the baseline. Later calls render the same poses and report exactly which ones changed, in geometry or pixels, with a before / after / difference image for each. record_again accepts the current model as the new baseline and keeps the old one. A baseline records how the model is, not that it looks right.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "record_again": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

@@ -36,6 +36,19 @@ class Folds(unittest.TestCase):
         flat = [v if i % 2 == 0 else 0 for i, v in enumerate(REST)]  # squashed to a line, as a closed eyelid is
         self.assertEqual(bridge.fold_measure(REST, flat, TRIANGLES)[:2], (0.0, 0))
 
+    def test_camera_box_holds_the_model_without_stretching(self):
+        frame = [{'opacity': 1, 'positions': [100, 200, 300, 200, 300, 900, 100, 900]}, {'opacity': 0, 'positions': [-5000, 0, 9000, 0, 0, 0]}]
+        x, y, w, h = bridge.auto_view([frame], 720, 1080)
+        self.assertAlmostEqual(w / h, 720 / 1080, places=6)
+        self.assertLessEqual(x, 100); self.assertGreaterEqual(x + w, 300)
+        self.assertLessEqual(y, 200); self.assertGreaterEqual(y + h, 900)
+        self.assertLess(w, 1000)  # the invisible drawable is ignored
+        with self.assertRaises(RuntimeError):
+            bridge.auto_view([[{'opacity': 0, 'positions': [0, 0, 1, 1, 2, 2]}]], 720, 1080)
+
+    def test_pose_set_only_uses_range_ends(self):
+        self.assertTrue(all(abs(v) in (0, 0.5, 1) for _name, pose in bridge.POSES for v in pose.values()))
+
     def test_names_that_count_as_hidden_parts(self):
         flat = lambda name: ''.join(ch for ch in name.lower() if ch.isalnum())
         self.assertTrue(any(w in flat('Eye_White_L') for w in bridge.EYE_INSIDE))

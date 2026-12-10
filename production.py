@@ -565,6 +565,26 @@ class Production:
                 'notice':'Counts from the official Core at parameter ends and corners only. A folded mesh may be hidden behind other parts: render that pose and look. Passing is not visual approval.'}
         folder=p/'checks';folder.mkdir(exist_ok=True);save(folder/'shapes-report.json',report)
         return report
+    def pose_baseline(self,model_id,record_again=False):
+        """Record fixed still poses of the built or opened model, or compare the model with the recorded baseline."""
+        p,data=self.load(model_id)
+        if not data.get('model_path'):raise ValueError('Open or build a model first')
+        if data.get('build_stale'):raise ValueError('Layers or placement changed; rebuild before recording or comparing poses')
+        base=p/'pose-baseline'
+        if record_again and base.exists():base.rename(p/('pose-baseline-replaced-'+uuid.uuid4().hex[:8]))
+        recording=not base.exists();target=base if recording else p/'pose-checks'/uuid.uuid4().hex[:12];target.parent.mkdir(exist_ok=True)
+        argv=self._bridge(data,['poses',str(p/data['model_path']),str(target)]+([] if recording else ['--baseline',str(base)]))
+        done=subprocess.run(argv,capture_output=True,timeout=900,cwd=p,env=clean_env())
+        if done.returncode:
+            if recording:shutil.rmtree(target,ignore_errors=True)
+            raise RuntimeError('Pose rendering failed; nothing was recorded or compared: '+done.stderr.decode(errors='replace')[-300:])
+        report=json.loads(done.stdout)
+        out={'status':report['status'],'poses':list(report['poses']),'folder':str(target),'moc_sha256':report['mocSha256']}
+        if recording:out['notice']='Recorded this model as the baseline. Look at the pose images once: a baseline records how the model is, not that it is right. Call again after a change to see which poses moved.'
+        else:
+            out.update(changed=report['changed'],missing_poses=report['missing_poses'],baseline_moc_sha256=report['baseline_moc'])
+            out['notice']=('Every pose matches the baseline pixel for pixel.' if report['status']=='same' else 'Poses differ from the baseline. Open each compare image (before, after, difference) and decide whether the change is the one you meant; record_again accepts the new state as the baseline and keeps the old one.')
+        return out
     def adjust_physics(self,model_id,output_scale=1.0,input_weight=1.0,follow_through=1.0,groups=None,note='',restore_original=False):
         p,data=self.load(model_id)
         if not data.get('model_path'):raise ValueError('Open an existing model or build a model first')
@@ -734,6 +754,7 @@ TOOLS={
 'live2d_plan_blink':('Plan a blink for one eye without rigging anything: from the placed eye-white layer, and optionally a closed-eye drawing whose lash curve the lid should close onto, return where the upper lid edge sits per column at eye-open keys 0, 0.2, 0.5, 0.7 and 1. Saved as JSON for an authored rig. Warns when no lash curve is found.',{**M,'eye_white':S,'closed_eye':S},['model_id','eye_white'],'plan_blink'),
 'live2d_plan_hair_physics':('For every placed hair layer, measure whether it hangs below the head and how far, and suggest which layers should get physics (with a starting frequency, damping and segment count) and which should only turn with the head. Also reports hair not attached to the head. A plan only; no physics file is written.',{**M,'face':S},['model_id'],'plan_hair_physics'),
 'live2d_record_sheet_review':('Record your own review of the parts comparison sheet (after live2d_check_parts with a reference, having looked at the sheet in the main session) in a fixed form: review = {scores: {fidelity, completeness, riggability} each 1-10, issues: [{severity: blocker|major|minor, category: draw_order|missing_piece|seam|colour_shift|edge_halo|foreign_pixels|misplaced|face_degraded|other, part, description}], summary}. The pass is decided here from the scores (all at least 7.5) and the absence of blocker or major issues, never from a pass flag. Serious issues are appended to a misses log as candidates for new pixel tests. Never record a review of a sheet you did not look at.',{**M,'review':{'type':'object'}},['model_id','review'],'record_sheet_review'),
+'live2d_pose_baseline':('Guard against unintended changes. The first call renders a fixed set of still poses of the built or opened model through the Cubism Core (neutral, blink, mouth, gaze, head turns and tilts: whichever its parameters allow) and records them as the baseline. Later calls render the same poses and report exactly which ones changed, in geometry or pixels, with a before / after / difference image for each. record_again accepts the current model as the new baseline and keeps the old one. A baseline records how the model is, not that it looks right.',{**M,'record_again':{'type':'boolean'}},['model_id'],'pose_baseline'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

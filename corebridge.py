@@ -289,6 +289,86 @@ def folds(model, viewer):
         s.close()
 
 
+POSES = [('neutral', {}), ('blink', {'ParamEyeLOpen': 0, 'ParamEyeROpen': 0}), ('half-blink', {'ParamEyeLOpen': .5, 'ParamEyeROpen': .5}),
+         ('mouth-open', {'ParamMouthOpenY': 1}), ('smile', {'ParamMouthForm': 1}), ('frown', {'ParamMouthForm': -1}),
+         ('gaze-left', {'ParamEyeBallX': -1}), ('gaze-right', {'ParamEyeBallX': 1}),
+         ('turn-left', {'ParamAngleX': -1}), ('turn-right', {'ParamAngleX': 1}), ('look-up', {'ParamAngleY': 1}), ('look-down', {'ParamAngleY': -1}),
+         ('up-left', {'ParamAngleX': -1, 'ParamAngleY': 1}), ('down-right', {'ParamAngleX': 1, 'ParamAngleY': -1}),
+         ('tilt-left', {'ParamAngleZ': -1}), ('tilt-right', {'ParamAngleZ': 1}), ('body-left', {'ParamBodyAngleX': -1}), ('body-right', {'ParamBodyAngleX': 1})]
+
+
+def auto_view(frames, width, height, margin=0.04):
+    """A camera box [x, y, w, h] that holds every visible drawable in the given frames, shaped like the
+    output so nothing is stretched."""
+    xs, ys = [], []
+    for frame in frames:
+        for mesh in frame:
+            if mesh['opacity'] > 0.01 and mesh.get('visible', True):
+                xs += mesh['positions'][::2]; ys += mesh['positions'][1::2]
+    if not xs or not all(math.isfinite(v) for v in xs + ys):
+        raise RuntimeError('The model has no visible, finite geometry to frame')
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = (x1 - x0) * (1 + 2 * margin), (y1 - y0) * (1 + 2 * margin)
+    if w / h < width / height: w = h * width / height
+    else: h = w * height / width
+    return [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2, w, h]
+
+
+def poses(model, output, viewer, baseline=None, width=720, height=1080):
+    """Render a fixed set of still poses (those whose parameters the model has, at the ends of their
+    real ranges) and hash their pixels and Core geometry. With a baseline folder, list the poses that
+    changed and write side-by-side images of them; without one, the output is a new baseline."""
+    from PIL import Image
+    out = Path(output).resolve()
+    if out.exists() and any(out.iterdir()):
+        raise RuntimeError('Choose a new or empty output directory')
+    out.mkdir(parents=True, exist_ok=True)
+    old = json.loads((Path(baseline)/'manifest.json').read_text()) if baseline else None
+    s = Session(model, viewer, width, height)
+    try:
+        ranges = {p['id']: p for p in s.page.evaluate('rig.parameters')}
+        cases = []
+        for name, pose in POSES:
+            if all(k in ranges for k in pose):
+                cases.append((name, {k: (ranges[k]['max'] if v > 0 else ranges[k]['min'] if v < 0 else ranges[k]['min']) if abs(v) in (0, 1) else ranges[k]['min'] + (ranges[k]['max'] - ranges[k]['min']) * v for k, v in pose.items()}))
+        frames = [s.page.evaluate('p=>rig.frame(p)', pose) for _name, pose in cases]
+        view = old['view'] if old else auto_view(frames, width, height)
+        s.page.evaluate('v=>rig.camera(v)', view)
+        report = {'formatVersion': 1, 'mocSha256': s.moc_sha256, 'view': view, 'size': [width, height], 'poses': {}}
+        for (name, pose), frame in zip(cases, frames):
+            if s.page.evaluate('p=>rig.draw(p).glError', pose):
+                raise RuntimeError('WebGL error while drawing')
+            path = out/(name + '.png'); s.page.locator('canvas').screenshot(path=str(path))
+            with Image.open(path) as image:
+                pixels = hashlib.sha256(image.convert('RGBA').tobytes()).hexdigest()
+            geometry = hashlib.sha256(json.dumps([[m['id'], round(m['opacity'], 4), [round(v, 3) for v in m['positions']]] for m in frame]).encode()).hexdigest()
+            report['poses'][name] = {'parameters': pose, 'file': path.name, 'pixels': pixels, 'geometry': geometry}
+    finally:
+        s.close()
+    if old:
+        changed, missing = [], [n for n in old['poses'] if n not in report['poses']]
+        for name, item in report['poses'].items():
+            before = old['poses'].get(name)
+            if before is None:
+                changed.append({'pose': name, 'what': 'new pose (not in the baseline)'}); continue
+            what = [k for k in ('geometry', 'pixels') if item[k] != before[k]]
+            if not what:
+                continue
+            with Image.open(Path(baseline)/before['file']) as a, Image.open(out/item['file']) as b:
+                a, b = a.convert('RGB'), b.convert('RGB')
+                from PIL import ImageChops
+                delta = ImageChops.difference(a, b).convert('L').point(lambda v: 255 if v > 24 else 0)
+                sheet = Image.new('RGB', (a.width * 3, a.height), (38, 52, 58))
+                sheet.paste(a, (0, 0)); sheet.paste(b, (a.width, 0)); sheet.paste(Image.merge('RGB', (delta, delta.point(lambda v: v // 4), delta.point(lambda v: v // 4))), (a.width * 2, 0))
+                sheet.save(out/(name + '-compare.png'))
+                changed.append({'pose': name, 'what': ' and '.join(what), 'changed_pixels': delta.histogram()[255], 'compare': name + '-compare.png'})
+        report.update(status='changed' if changed or missing else 'same', changed=changed, missing_poses=missing, baseline_moc=old['mocSha256'])
+    else:
+        report['status'] = 'recorded'
+    (out/'manifest.json').write_text(json.dumps(report, indent=2))
+    return report
+
+
 def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, height=1080, motion='standard'):
     out = Path(output).resolve()
     if out.exists() and any(out.iterdir()):
@@ -336,7 +416,7 @@ def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, h
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('mode', choices=['render', 'inspect', 'domains', 'showthrough', 'folds']); ap.add_argument('model'); ap.add_argument('output', nargs='?')
+    ap.add_argument('mode', choices=['render', 'inspect', 'domains', 'showthrough', 'folds', 'poses']); ap.add_argument('--baseline'); ap.add_argument('model'); ap.add_argument('output', nargs='?')
     ap.add_argument('--viewer', required=True); ap.add_argument('--seconds', type=float, default=8); ap.add_argument('--fps', type=int, default=30)
     ap.add_argument('--motion', default='standard', help='standard, rest, or a motion3.json file'); ap.add_argument('--view', choices=list(VIEWS), default='full'); ap.add_argument('--width', type=int, default=720); ap.add_argument('--height', type=int, default=1080)
     a = ap.parse_args()
@@ -344,6 +424,10 @@ def main():
         print(json.dumps(inspect(a.model, a.viewer)))
     elif a.mode == 'domains':
         print(json.dumps(domains(a.model, a.viewer)))
+    elif a.mode == 'poses':
+        if not a.output:
+            ap.error('poses needs an output directory')
+        print(json.dumps(poses(a.model, a.output, a.viewer, a.baseline)))
     elif a.mode in ('showthrough', 'folds'):
         print(json.dumps({'showthrough': showthrough, 'folds': folds}[a.mode](a.model, a.viewer)))
     else:
