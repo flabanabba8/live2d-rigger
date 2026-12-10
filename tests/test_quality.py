@@ -111,6 +111,50 @@ class PlantedDefects(unittest.TestCase):
         self.assertIn('interlocked_slices', gates(report))
         self.assertEqual(report['assembly']['changed_pixels'], 0.0)  # it reassembles perfectly and is still wrong
 
+    def test_skin_left_on_a_hair_part_is_caught(self):
+        bangs = self.parts[3][2].copy()
+        ImageDraw.Draw(bangs).rectangle((90, 150, 150, 200), fill=SKIN + (255,))  # skin pixels on the hair part
+        report, _ = quality.check_parts(self.replace('bangs', bangs), self.reference)
+        found = [f for f in report['findings'] if f['gate'] == 'hair_skin_shared_pixels']
+        self.assertTrue(found, report['findings'])
+        self.assertEqual((found[0]['part'], found[0]['other']), ('bangs', 'face'))
+        self.assertNotIn('assembly_differs', gates(report))  # the picture still looks right, which is why it hides
+
+    def test_parts_in_the_wrong_order_are_caught(self):
+        swapped = [self.parts[0], self.parts[3], self.parts[1], self.parts[2]]  # bangs behind the face
+        report, _ = quality.check_parts(swapped, self.reference)
+        self.assertIn('wrong_owner', gates(report))
+
+    def test_paint_outside_a_cut_out_reference_is_caught(self):
+        cut_out = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+        for _n, _r, image in self.parts:
+            cut_out.alpha_composite(image)
+        clean, _ = quality.check_parts(self.parts, cut_out)
+        self.assertEqual(clean['findings'], [])
+        eye = self.parts[2][2].copy()
+        ImageDraw.Draw(eye).rectangle((5, 280, 25, 300), fill=EYE + (255,))
+        report, _ = quality.check_parts(self.replace('eye_l', eye), cut_out)
+        self.assertIn('paint_outside_character', gates(report))
+
+    def test_iris_past_its_eye_white_and_mouth_above_eyes(self):
+        sclera = layer(lambda d: d.ellipse((90, 120, 110, 136), fill=(250, 250, 255, 255)))
+        iris = layer(lambda d: d.ellipse((96, 110, 108, 134), fill=EYE + (255,)))
+        mouth = layer(lambda d: d.ellipse((110, 90, 130, 96), fill=(180, 60, 70, 255)))
+        parts = self.parts[:2] + [('sclera_l', 'eye white', sclera), ('iris_l', 'iris', iris), ('mouth', 'mouth', mouth)]
+        found = gates(quality.check_parts(parts)[0])
+        self.assertIn('iris_outside_eye_white', found)
+        self.assertIn('mouth_above_eyes', found)
+        self.assertNotIn('iris_under_eye_white', found)
+
+    def test_part_names_match_by_whole_word(self):
+        self.assertNotIn('ear', quality._words('RearHeadVolume'))
+        self.assertIn('ear', quality._words('ear_l'))
+        self.assertNotIn('eye', quality._words('eyebrow_left'))
+        self.assertIn('bang', quality._words('005_bangs_center'))
+        rear = ('RearHeadVolume', 'rear-head', self.parts[1][2])  # same pixels as the face, but not a skin part by name
+        found = gates(quality.check_parts(self.parts + [rear])[0])
+        self.assertNotIn('hair_skin_shared_pixels', found)
+
     def test_shifted_part_changes_the_assembly(self):
         face = Image.new('RGBA', SIZE, (0, 0, 0, 0))
         face.alpha_composite(self.parts[1][2].crop((0, 0, SIZE[0] - 30, SIZE[1])), (30, 0))

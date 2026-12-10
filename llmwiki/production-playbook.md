@@ -53,8 +53,12 @@ before rigging any part you re-separate:
 it flags slices of one flat picture, hollow parts, painted checkerboards, key-colour fringe, haze,
 duplicated content and a reassembly that differs from the approved picture, and writes the comparison
 sheet. On a real 29-part character whose rig kept failing it reported zero overlap between parts while
-the reassembly matched the source exactly: perfect slices, not complete parts. Foreign pixels inside a
-part (skin on hair) still need the isolation review by eye.
+the reassembly matched the source exactly: perfect slices, not complete parts. Since 0.9.1 it also
+flags a hair part and a skin part holding the same pixels (skin left on hair, by part name), a part
+drawn over another that matches the approved picture better (wrong owner or wrong order), paint
+outside a cut-out picture, an iris that leaves its eye white, and a mouth above the eyes. These are
+heuristics with first-guess limits: on a 53-part model checked against a picture it was not cut from
+they produced findings that only meant "wrong picture". Still review each part by eye.
 
 4. Write the result down next to the source manifest (part list, hashes, reviewed images). Rig only
    after that record exists. A later separation change reopens the gate for that part.

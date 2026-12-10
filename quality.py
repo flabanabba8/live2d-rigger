@@ -197,6 +197,52 @@ def check_overlap(parts, np=None):
     return round(overlap, 4), findings
 
 
+HAIR = {'hair', 'bang', 'fringe', 'tail', 'twintail', 'ponytail', 'bun', 'ahoge', 'lock', 'sidelock', 'braid'}
+SKIN = {'face', 'skin', 'neck', 'ear', 'body', 'torso', 'arm', 'hand', 'leg'}
+EYE_WHITE = {'sclera', 'eyewhite', 'white'}
+
+
+def _words(*texts):
+    """Whole words of a part name ('RearHeadVolume' -> rear, head, volume), so 'ear' does not match 'rear'."""
+    import re
+    found = set()
+    for text in texts:
+        for word in re.findall(r'[A-Z]+(?![a-z])|[A-Za-z][a-z]*', text or ''):
+            word = word.lower()
+            found.add(word)
+            if word.endswith('s') and word[:-1] in HAIR | SKIN:
+                found.add(word[:-1])
+    return found
+
+
+def check_shared_pixels(parts, np=None):
+    """Skin left on a hair part (or hair on a skin part) is invisible at rest, because the stray pixels
+    match the picture exactly. They show as soon as the hair moves. Complete hair and skin parts overlap
+    but never hold the same pixels, so identical pixels in both is the sign. Heuristic: it relies on
+    part names, and hair close to skin colour can trip it."""
+    np = np or _numpy()
+    kinds = []
+    for name, role, image in parts:
+        words = _words(name, role)
+        hair = bool(words & HAIR)
+        skin = bool(words & SKIN) and not hair
+        kinds.append((name, 'hair' if hair else 'skin' if skin else None, np.asarray(image.convert('RGBA'))))
+    limit = max(150, int(0.0002 * kinds[0][2].shape[0] * kinds[0][2].shape[1]))
+    findings = []
+    for i, (name_a, kind_a, a) in enumerate(kinds):
+        for name_b, kind_b, b in kinds[i + 1:]:
+            if not kind_a or not kind_b or kind_a == kind_b:
+                continue
+            both = (a[:, :, 3] > 200) & (b[:, :, 3] > 200)
+            same = int((both & (np.abs(a[:, :, :3].astype(np.int16) - b[:, :, :3]).max(axis=2) < 8)).sum())
+            if same > limit:
+                hair_name, skin_name = (name_a, name_b) if kind_a == 'hair' else (name_b, name_a)
+                findings.append({'gate': 'hair_skin_shared_pixels', 'part': hair_name, 'other': skin_name, 'value': same,
+                                 'message': 'A hair part and a skin part hold the same pixels in the same place: skin was left on the hair part '
+                                            '(or hair on the skin part). It looks right at rest and tears when the hair moves.'})
+    return findings
+
+
 def _background(rgb, np):
     corners = np.array([rgb[0, 0], rgb[0, -1], rgb[-1, 0], rgb[-1, -1]], dtype=np.int16)
     return np.median(corners, axis=0)
@@ -242,6 +288,111 @@ def check_assembly(parts, reference, np=None):
             'findings': findings, 'composite': composite, 'delta': delta}
 
 
+def check_ownership(parts, reference, np=None, margin=14):
+    """Where two parts overlap, the one drawn in front should be the one that looks like the approved
+    picture there. If the part underneath matches the picture clearly better, the front part holds
+    pixels that belong to the other (skin left on a hair part), or the two are in the wrong order.
+    The pair test and its margin follow live2d-forge's headwear/hair ghost gate, generalised."""
+    np = np or _numpy()
+    canvas = parts[0][2].size
+    backing = Image.new('RGBA', canvas, (255, 255, 255, 255))
+    backing.alpha_composite(reference.convert('RGBA'))
+    ref = np.asarray(backing.convert('RGB')).astype(np.int16)
+    ref_solid = np.asarray(reference.convert('RGBA'))[:, :, 3] > 200
+    arrays = [(name, np.asarray(image.convert('RGBA'))) for name, _role, image in parts]
+    limit = max(150, int(0.0002 * canvas[0] * canvas[1]))
+    top = np.full(canvas[::-1], -1, np.int32)
+    for index, (_name, data) in enumerate(arrays):
+        top[data[:, :, 3] > 200] = index
+    errors = {}
+
+    def error(index):
+        if index not in errors:
+            errors[index] = np.abs(arrays[index][1][:, :, :3].astype(np.int16) - ref).max(axis=2).astype(np.uint8)
+        return errors[index]
+
+    findings = []
+    for front in range(len(arrays)):
+        shown = (top == front) & ref_solid
+        if shown.sum() < limit:
+            continue
+        shown &= error(front) > 2 * margin  # the front part is visibly off here
+        if shown.sum() < limit:
+            continue
+        for back in range(front):
+            under = shown & (arrays[back][1][:, :, 3] > 200)
+            if under.sum() < limit:
+                continue
+            wrong = int((under & (error(back).astype(np.int16) + margin < error(front))).sum())
+            if wrong > limit:
+                findings.append({'gate': 'wrong_owner', 'part': arrays[front][0], 'other': arrays[back][0], 'value': wrong,
+                                 'message': 'Here the part underneath matches the approved picture better than the part drawn over it: '
+                                            'the front part contains pixels that belong to the other, or the two are in the wrong order.'})
+    findings.sort(key=lambda f: -f['value'])
+    return findings[:8]
+
+
+def check_outside(parts, reference, np=None):
+    """Paint where the approved cut-out picture is empty (needs a reference with real transparency)."""
+    np = np or _numpy()
+    ref_alpha = np.asarray(reference.convert('RGBA'))[:, :, 3]
+    if (ref_alpha < 8).mean() <= 0.02:
+        return []
+    near = ref_alpha >= 15
+    for _ in range(3):
+        grown = near.copy()
+        grown[1:, :] |= near[:-1, :]; grown[:-1, :] |= near[1:, :]
+        grown[:, 1:] |= near[:, :-1]; grown[:, :-1] |= near[:, 1:]
+        near = grown
+    limit = max(40, int(0.00004 * ref_alpha.size))
+    findings = []
+    for name, _role, image in parts:
+        stray = int(((np.asarray(image.convert('RGBA'))[:, :, 3] > 25) & ~near).sum())
+        if stray > limit:
+            findings.append({'gate': 'paint_outside_character', 'part': name, 'value': stray,
+                             'message': 'This part has paint where the approved picture is empty: leftover background, a sliver or a misplaced part.'})
+    return findings
+
+
+def _box(image, np, threshold=64):
+    ys, xs = np.where(np.asarray(image.convert('RGBA'))[:, :, 3] > threshold)
+    return None if not len(xs) else (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def check_structure(parts, np=None, slack=4):
+    """Cheap anatomy facts from part names: an iris sits inside its eye white and is drawn above it;
+    the mouth is below the eyes. Assertions of this kind come from lobehub-live2d-studio's layer tests."""
+    np = np or _numpy()
+    findings = []
+    names = [_words(name) for name, _r, _i in parts]
+    boxes = [_box(image, np) for _n, _r, image in parts]
+    for i, name in enumerate(names):
+        if 'iris' not in name or boxes[i] is None:
+            continue
+        stem = name - {'iris', 'eye'}
+        for j, other in enumerate(names):
+            if j == i or boxes[j] is None or not other & EYE_WHITE:
+                continue
+            if other - EYE_WHITE - {'eye'} != stem:
+                continue
+            a, b = boxes[i], boxes[j]
+            if a[0] < b[0] - slack or a[1] < b[1] - slack or a[2] > b[2] + slack or a[3] > b[3] + slack:
+                findings.append({'gate': 'iris_outside_eye_white', 'part': parts[i][0], 'other': parts[j][0], 'value': 1,
+                                 'message': 'The iris extends past its eye white, so clipping will cut it or it will show on the skin. Extend the eye white under the lids.'})
+            if i < j:
+                findings.append({'gate': 'iris_under_eye_white', 'part': parts[i][0], 'other': parts[j][0], 'value': 1,
+                                 'message': 'The iris is ordered behind its eye white and will be hidden.'})
+    eyes = [b for n, b in zip(names, boxes) if b and n & {'eye', 'iris', 'sclera', 'pupil'} and not n & {'brow', 'eyebrow', 'mask'}]
+    mouths = [b for n, b in zip(names, boxes) if b and 'mouth' in n]
+    if eyes and mouths:
+        eye_y = sum((b[1] + b[3]) / 2 for b in eyes) / len(eyes)
+        mouth_y = sum((b[1] + b[3]) / 2 for b in mouths) / len(mouths)
+        if mouth_y <= eye_y:
+            findings.append({'gate': 'mouth_above_eyes', 'value': round(eye_y - mouth_y, 1),
+                             'message': 'The mouth parts sit above the eye parts: a part is misplaced or misnamed.'})
+    return findings
+
+
 def sheet(reference, composite, delta, np=None, gain=5):
     """Original, reassembled parts, and their difference multiplied by `gain`, side by side."""
     np = np or _numpy()
@@ -269,13 +420,17 @@ def check_parts(parts, reference=None):
         report['parts'][name] = result['measures']
         report['findings'] += result['findings']
     report['findings'] += check_pairs(parts, np)
+    report['findings'] += check_shared_pixels(parts, np)
     report['overlap'], sliced = check_overlap(parts, np)
     report['findings'] += sliced
+    report['findings'] += check_structure(parts, np)
     images = {}
     if reference is not None:
         assembly = check_assembly(parts, reference, np)
         report['assembly'] = assembly['measures']
         report['findings'] += assembly['findings']
+        report['findings'] += check_ownership(parts, reference, np)
+        report['findings'] += check_outside(parts, reference, np)
         images['sheet'] = sheet(reference, assembly['composite'], assembly['delta'], np)
     report['passed'] = not report['findings']
     report['notice'] = ('No gate fired. This is not approval: look at the sheet and each part alone before rigging.'
