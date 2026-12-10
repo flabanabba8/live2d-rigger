@@ -296,6 +296,12 @@ class ThroughTheModelStore(unittest.TestCase):
             self.assertTrue(Path(hidden['path']).is_file())
             fit = app.fit_back_hair(ident, parts[0][0], ['face', 'bangs'])
             self.assertIn('width_ratio', fit)
+            turn_plan = app.plan_head_turn(ident)
+            self.assertEqual(turn_plan['face'], 'face')
+            saved = json.loads(Path(turn_plan['plan']).read_text())
+            self.assertEqual(len(saved['parts'][0]['keys']), 9)
+            depths = {q['name']: q['depth'] for q in turn_plan['parts']}
+            self.assertGreater(depths['bangs'], depths['face'])  # same-point parallax is tested in test_turn
 
 
 if __name__ == '__main__':

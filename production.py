@@ -320,6 +320,23 @@ class Production:
                 row.update({'path':str(dest.relative_to(p)),'sha256':digest(dest),'dimensions':list(canvas),'offset':None});row.pop('placement',None)
                 data['build_stale']=bool(data.get('model_path'));data.pop('parts_check',None);save(p/'model-project.json',data);result['applied']=True
         return result
+    def plan_head_turn(self,model_id,face=None,angle_x=30,angle_y=30,grid=5,strength=None):
+        """Plan a left/right and up/down head turn for the placed parts (turn.py) and save it as JSON."""
+        from . import turn,quality
+        p,data,canvas,parts=self._placed_parts(model_id)
+        if face is None:
+            faces=[n for n,r,_i in parts if 'face' in quality._words(n,r) and not quality._words(n,r)&quality.NOT_FACE]
+            if not faces:raise ValueError('Name the face layer (face): no placed layer is named as the face')
+            face=faces[0]
+        boxes={n:im.getbbox() for n,_r,im in parts}
+        if not boxes.get(face):raise ValueError('The face layer %s has no visible pixels'%face)
+        if any(type(v) not in(int,float) or not 5<=v<=45 for v in(angle_x,angle_y)):raise ValueError('angles 5 to 45 degrees')
+        fb=boxes[face];head=((fb[0]+fb[2])/2,(fb[1]+fb[3])/2,(fb[2]-fb[0])/2,(fb[3]-fb[1])/2)
+        result=turn.plan([(n,r,boxes[n]) for n,r,_i in parts if boxes[n]],head,angle_x,angle_y,grid,strength)
+        folder=p/'checks';folder.mkdir(exist_ok=True);target=folder/'turn-plan.json';save(target,result)
+        return {'plan':str(target),'face':face,'head':[round(v,1) for v in head],'strength':result['strength'],'safe_strength':result['safe_strength'],'face_squeeze_at_corner':result['face_squeeze_at_corner'],
+                'parts':[{'name':q['name'],'depth':q['depth'],'centre_shift_at_full_turn':q['centre_shift_at_full_turn']} for q in result['parts']],'not_planned':result['not_planned'],
+                'notice':'A plan only: displacements for a grid of points per part at the nine AngleX/AngleY key poses, for an authored rig to use as warp or mesh keyforms. The built-in prototype rig does not apply it yet. Parts listed under not_planned had no recognisable name; body parts are left out on purpose.'}
     def set_canvas(self,model_id,width,height):
         p,data=self.load(model_id)
         if type(width) is not int or type(height) is not int or not 1<=width<=8192 or not 1<=height<=8192:raise ValueError('Canvas width and height must be integers from 1 to 8192')
@@ -671,6 +688,7 @@ TOOLS={
 'live2d_check_rig_domains':('Evaluate each actual Core parameter at minimum, default and maximum, check finite geometry and report movement. This does not review intermediate poses or visual quality.',M,['model_id'],'check_domains'),
 'live2d_check_rig_shapes':('Check a built or opened model through the official Cubism Core for two defects a still picture hides: eye parts (iris, eye white) that still show with the eyes closed or mouth interior that shows with the mouth closed, counted in pixels from the render; and meshes that turn inside out at a parameter end or a head-angle corner. Also reports the largest stretch per pose. Parts are picked by drawable name and anything it could not check is listed. Findings are evidence to look at in a render; passing is not visual approval.',M,['model_id'],'check_shapes'),
 'live2d_lipsync_motion':('Write a motion in which the mouth follows a voice recording (uncompressed WAV, 2 to 60 seconds): opening follows loudness in the voice band, and mouth form goes wide or round from a rough vowel cue when the model has that parameter. It does not recognise words, so this is lip flap matched to the audio, not exact lip sync. The motion is added to the working copy, not set as idle.',{**M,'name':S,'audio_path':S,'open_parameter':S,'form_parameter':S,'strength':{'type':'number'},'note':S},['model_id','name','audio_path'],'lipsync_motion'),
+'live2d_plan_head_turn':('Plan a left/right and up/down head turn for the placed parts without building anything: the head is treated as a shallow dome, each part gets a depth from its name (bangs in front, back hair behind), and the plan gives where a grid of points on each part moves at the nine AngleX/AngleY key poses. It also measures how hard the full turn squeezes the face and lowers the strength if a limit is passed. Returns a summary and a JSON file for an authored rig to use as keyforms. It does not rig or change the model.',{**M,'face':S,'angle_x':{'type':'number'},'angle_y':{'type':'number'},'grid':{'type':'integer'},'strength':{'type':'number'}},['model_id'],'plan_head_turn'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

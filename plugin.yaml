@@ -33,6 +33,7 @@ provides_tools:
   - live2d_fit_back_hair
   - live2d_check_rig_shapes
   - live2d_lipsync_motion
+  - live2d_plan_head_turn
   - live2d_configure_umamo
   - live2d_check_rig_domains
   - live2d_rebuild_prototype
