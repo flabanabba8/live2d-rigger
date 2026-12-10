@@ -1,0 +1,47 @@
+"""The fold maths of the Core bridge, on meshes small enough to check by hand."""
+import importlib.util
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+try:
+    import numpy as np
+except ImportError:
+    np = None
+spec = importlib.util.spec_from_file_location('l2d_corebridge', ROOT / 'corebridge.py')
+bridge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bridge)
+
+REST = [0, 0, 10, 0, 10, 10, 0, 10]  # a square as two triangles
+TRIANGLES = [0, 1, 2, 0, 2, 3]
+
+
+@unittest.skipIf(np is None, 'NumPy is needed')
+class Folds(unittest.TestCase):
+    def test_moving_and_scaling_a_mesh_is_not_a_fold(self):
+        moved = [v * 2 + 5 for v in REST]
+        share, count, stretch = bridge.fold_measure(REST, moved, TRIANGLES)
+        self.assertEqual((share, count), (0.0, 0))
+        self.assertAlmostEqual(stretch, 2.0, places=5)
+
+    def test_a_corner_pulled_through_the_mesh_is_a_fold(self):
+        folded = [0, 0, 10, 0, 10, 10, 12, 2]  # the fourth corner dragged across the diagonal
+        share, count, _ = bridge.fold_measure(REST, folded, TRIANGLES)
+        self.assertEqual(count, 1)
+        self.assertGreater(share, 0.01)
+
+    def test_a_mirrored_mesh_is_fully_folded_and_a_collapsed_one_is_not(self):
+        mirrored = [-v if i % 2 == 0 else v for i, v in enumerate(REST)]
+        self.assertAlmostEqual(bridge.fold_measure(REST, mirrored, TRIANGLES)[0], 1.0, places=5)
+        flat = [v if i % 2 == 0 else 0 for i, v in enumerate(REST)]  # squashed to a line, as a closed eyelid is
+        self.assertEqual(bridge.fold_measure(REST, flat, TRIANGLES)[:2], (0.0, 0))
+
+    def test_names_that_count_as_hidden_parts(self):
+        flat = lambda name: ''.join(ch for ch in name.lower() if ch.isalnum())
+        self.assertTrue(any(w in flat('Eye_White_L') for w in bridge.EYE_INSIDE))
+        self.assertTrue(any(w in flat('MouthCavity43') for w in bridge.MOUTH_INSIDE))
+        self.assertFalse(any(w in flat('UpperLidL') for w in bridge.EYE_INSIDE))
+
+
+if __name__ == '__main__':
+    unittest.main()

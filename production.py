@@ -487,6 +487,25 @@ class Production:
         result=subprocess.run(argv,capture_output=True,timeout=180,cwd=p,env=clean_env())
         if result.returncode:raise RuntimeError('Core domain evaluation failed; no validation is claimed')
         return json.loads(result.stdout)
+    def check_shapes(self,model_id):
+        """Core checks on the built or opened model: hidden parts that show (eyes closed, mouth closed) and meshes that fold."""
+        p,data=self.load(model_id)
+        if not data.get('model_path'):raise ValueError('Open or build a model before checking its shapes')
+        if data.get('build_stale'):raise ValueError('Layers or placement changed; rebuild before checking shapes')
+        out={}
+        for mode in('showthrough','folds'):
+            done=subprocess.run(self._bridge(data,[mode,str(p/data['model_path'])]),capture_output=True,timeout=600,cwd=p,env=clean_env())
+            if done.returncode:raise RuntimeError('Core %s check failed; no validation is claimed: %s'%(mode,done.stderr.decode(errors='replace')[-300:]))
+            out[mode]=json.loads(done.stdout)
+        shown=[c for c in out['showthrough']['checks'] if not c['passed']]
+        findings=[{'gate':'shows_when_hidden','check':c['check'],'drawables':c['drawables'],'value':c['pixels_showing'],'pixels_when_open':c['pixels_when_open'],
+                   'message':'These parts still show %d pixels in the %s pose (they cover %d when open). They should be fully covered or faded out.'%(c['pixels_showing'],c['check'].replace('_',' '),c['pixels_when_open'])} for c in shown]
+        findings+=out['folds']['findings']
+        report={'moc_sha256':out['folds']['mocSha256'],'passed':not findings,'findings':findings,'show_through':out['showthrough']['checks'],
+                'not_checked':out['showthrough']['not_checked'],'poses_checked':out['folds']['poses_checked'],'largest_stretch':out['folds']['largest_stretch'],
+                'notice':'Counts from the official Core at parameter ends and corners only. A folded mesh may be hidden behind other parts: render that pose and look. Passing is not visual approval.'}
+        folder=p/'checks';folder.mkdir(exist_ok=True);save(folder/'shapes-report.json',report)
+        return report
     def adjust_physics(self,model_id,output_scale=1.0,input_weight=1.0,follow_through=1.0,groups=None,note='',restore_original=False):
         p,data=self.load(model_id)
         if not data.get('model_path'):raise ValueError('Open an existing model or build a model first')
@@ -624,6 +643,7 @@ TOOLS={
 'live2d_place_layer':('Adjust layer placement, position, offset, move or scale an imported part on the shared canvas without resampling artwork; rebuild and render to apply.',{**M,'name':S,'x':{'type':'number'},'y':{'type':'number'},'scale':{'type':'number'},'scale_x':{'type':'number'},'scale_y':{'type':'number'}},['model_id','name','x','y'],'place_layer'),
 'live2d_rebuild_prototype':('Rebuild an experimental prototype using the current built-in authoring recipe after an observed geometry issue, preserving earlier builds. Render the same motion and compare; rebuilding does not guarantee a visual fix.',{**M,'timeout_seconds':{'type':'integer','minimum':1,'maximum':900}},['model_id'],'rebuild_prototype'),
 'live2d_check_rig_domains':('Evaluate each actual Core parameter at minimum, default and maximum, check finite geometry and report movement. This does not review intermediate poses or visual quality.',M,['model_id'],'check_domains'),
+'live2d_check_rig_shapes':('Check a built or opened model through the official Cubism Core for two defects a still picture hides: eye parts (iris, eye white) that still show with the eyes closed or mouth interior that shows with the mouth closed, counted in pixels from the render; and meshes that turn inside out at a parameter end or a head-angle corner. Also reports the largest stretch per pose. Parts are picked by drawable name and anything it could not check is listed. Findings are evidence to look at in a render; passing is not visual approval.',M,['model_id'],'check_shapes'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

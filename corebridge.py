@@ -174,6 +174,121 @@ def domains(model, viewer):
     finally:s.close()
 
 
+EYE_INSIDE = ('iris', 'pupil', 'eyewhite', 'sclera', 'eyeball', 'highlight')
+MOUTH_INSIDE = ('mouthinside', 'cavity', 'teeth', 'tooth', 'tongue')
+_DRAW_HIDDEN = """([pose,hide])=>{rig.frame(pose);const c=rig.core;for(const id of hide){const i=c.drawables.ids.indexOf(id);if(i<0)throw Error('Unknown drawable '+id);c.drawables.vertexPositions[i].fill(1e6);}
+const cv=document.querySelector('canvas'),gl=rig.renderer.gl;gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+rig.renderer.setRenderState(null,[0,0,cv.width,cv.height]);rig.renderer.drawModel();return gl.getError()}"""
+
+
+def _showing(session, pose, watch):
+    """Pixels of the watched drawables that are actually visible at this pose: the Core render with
+    and without them, compared. Hiding moves their vertices off screen for one draw only."""
+    import io
+    from PIL import Image, ImageChops
+    shots = []
+    for hide in ([], watch):
+        if session.page.evaluate(_DRAW_HIDDEN, [pose, hide]):
+            raise RuntimeError('WebGL error while drawing')
+        shots.append(Image.open(io.BytesIO(session.page.locator('canvas').screenshot())).convert('RGBA'))
+    delta = ImageChops.difference(shots[0], shots[1]).convert('RGB')
+    r, g, b = delta.split()
+    strongest = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v > 24 else 0)
+    return strongest.histogram()[255]
+
+
+def showthrough(model, viewer):
+    """What should be hidden and is not: eye parts that still show with the eyes closed, and mouth
+    interior that shows with the mouth closed. Drawables are picked by name; a group with no match,
+    or whose parameter is missing, is reported as not checked."""
+    s = Session(model, viewer, 720, 1080)
+    try:
+        canvas = s.page.evaluate('()=>({w:rig.core.canvasinfo.CanvasWidth,h:rig.core.canvasinfo.CanvasHeight})')
+        s.page.evaluate('v=>rig.camera(v)', [0, 0, canvas['w'], canvas['h']])
+        ids = s.page.evaluate('()=>Array.from(rig.core.drawables.ids)')
+        params = {p['id']: p for p in s.page.evaluate('rig.parameters')}
+        flat = lambda name: ''.join(ch for ch in name.lower() if ch.isalnum())
+        groups = [('eyes_closed', EYE_INSIDE, ('ParamEyeLOpen', 'ParamEyeROpen'), 'min'),
+                  ('mouth_closed', MOUTH_INSIDE, ('ParamMouthOpenY',), 'min')]
+        checks, not_checked = [], []
+        for label, words, wanted, end in groups:
+            watch = [i for i in ids if any(w in flat(i) for w in words)]
+            have = [p for p in wanted if p in params]
+            if not watch or not have:
+                not_checked.append('%s: needs drawables named like %s and parameter %s' % (label, '/'.join(words[:3]), ' or '.join(wanted)))
+                continue
+            hidden_pose = {p: params[p][end] for p in have}
+            shown_pose = {p: params[p]['max'] for p in have}
+            when_shown, when_hidden = _showing(s, shown_pose, watch), _showing(s, hidden_pose, watch)
+            checks.append({'check': label, 'drawables': watch, 'pose': hidden_pose, 'pixels_when_open': when_shown, 'pixels_showing': when_hidden,
+                           'passed': when_shown > 0 and when_hidden <= max(4, 0.01 * when_shown)})
+        return {'mocSha256': s.moc_sha256, 'render_size': [720, 1080], 'checks': checks, 'not_checked': not_checked,
+                'notice': 'Pixel counts from the Core render at one closed pose each. A pass does not show the blink or mouth looks right in between.'}
+    finally:
+        s.close()
+
+
+def fold_measure(rest, posed, triangles):
+    """rest, posed: N x 2 vertex arrays; triangles: M x 3 indices. Returns (share of the rest area that
+    is turned inside out, count of flipped triangles, largest stretch of any triangle)."""
+    import numpy as np
+    rest, posed, tri = np.asarray(rest, float).reshape(-1, 2), np.asarray(posed, float).reshape(-1, 2), np.asarray(triangles, int).reshape(-1, 3)
+    if not len(tri):
+        return 0.0, 0, 1.0
+    edges = lambda pts: (pts[tri[:, 1]] - pts[tri[:, 0]], pts[tri[:, 2]] - pts[tri[:, 0]])
+    a0, b0 = edges(rest)
+    a1, b1 = edges(posed)
+    area0 = a0[:, 0] * b0[:, 1] - a0[:, 1] * b0[:, 0]
+    area1 = a1[:, 0] * b1[:, 1] - a1[:, 1] * b1[:, 0]
+    real = np.abs(area0) > 1e-6
+    if not real.any():
+        return 0.0, 0, 1.0
+    flipped = real & (np.sign(area1) != np.sign(area0)) & (np.abs(area1) > 0.02 * np.abs(area0))
+    share = float(np.abs(area1[flipped]).sum() / np.abs(area0[real]).sum())
+    jacobian = np.stack([a1, b1], axis=2)[real] @ np.linalg.inv(np.stack([a0, b0], axis=2)[real])
+    return share, int(flipped.sum()), float(np.linalg.svd(jacobian, compute_uv=False)[:, 0].max())
+
+
+def folds(model, viewer):
+    """Mesh triangles that turn inside out. A drawable whose triangles flip at a parameter end or an
+    angle corner is drawn folded over itself there. Also reports the strongest stretch per pose."""
+    s = Session(model, viewer, 540, 810)
+    try:
+        import numpy as np
+        indices = s.page.evaluate('()=>rig.core.drawables.indices.map(a=>Array.from(a))')
+        params = s.page.evaluate('rig.parameters')
+        by_id = {p['id']: p for p in params}
+
+        base_frames = s.page.evaluate('()=>rig.frame({})')
+        poses = [{p['id']: p[end]} for p in params for end in ('min', 'max') if p[end] != p['default']]
+        for x, y in (('ParamAngleX', 'ParamAngleY'), ('ParamEyeBallX', 'ParamEyeBallY')):
+            if x in by_id and y in by_id:
+                poses += [{x: by_id[x][a], y: by_id[y][b]} for a in ('min', 'max') for b in ('min', 'max')]
+        findings, worst = [], []
+        for pose in poses:
+            frames = s.page.evaluate('p=>rig.frame(p)', pose)
+            stretch = 1.0
+            for mesh, rest, index in zip(frames, base_frames, indices):
+                if mesh['opacity'] < 0.02:
+                    continue
+                share, count, top = fold_measure(rest['positions'], mesh['positions'], index)
+                stretch = max(stretch, top)
+                if share > 0.01:
+                    findings.append({'gate': 'folded_mesh', 'drawable': mesh['id'], 'pose': pose, 'value': round(share, 4), 'triangles': count,
+                                     'message': 'Part of this mesh is turned inside out at this pose and is drawn folded over itself.'})
+            worst.append({'pose': pose, 'largest_stretch': round(stretch, 3)})
+        if findings:  # how much of each folded drawable can be seen at that pose
+            canvas = s.page.evaluate('()=>({w:rig.core.canvasinfo.CanvasWidth,h:rig.core.canvasinfo.CanvasHeight})')
+            s.page.evaluate('v=>rig.camera(v)', [0, 0, canvas['w'], canvas['h']])
+            for finding in findings[:12]:
+                finding['visible_pixels'] = _showing(s, finding['pose'], [finding['drawable']])
+        worst.sort(key=lambda w: -w['largest_stretch'])
+        return {'mocSha256': s.moc_sha256, 'poses_checked': len(poses), 'findings': findings, 'largest_stretch': worst[:5],
+                'notice': 'Checked each parameter end and the angle and eye corners only. Stretch is a measure, not a verdict: lids and mouths stretch on purpose.'}
+    finally:
+        s.close()
+
+
 def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, height=1080, motion='standard'):
     out = Path(output).resolve()
     if out.exists() and any(out.iterdir()):
@@ -221,7 +336,7 @@ def render(model, output, viewer, seconds=8.0, fps=30, view='full', width=720, h
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('mode', choices=['render', 'inspect', 'domains']); ap.add_argument('model'); ap.add_argument('output', nargs='?')
+    ap.add_argument('mode', choices=['render', 'inspect', 'domains', 'showthrough', 'folds']); ap.add_argument('model'); ap.add_argument('output', nargs='?')
     ap.add_argument('--viewer', required=True); ap.add_argument('--seconds', type=float, default=8); ap.add_argument('--fps', type=int, default=30)
     ap.add_argument('--motion', default='standard', help='standard, rest, or a motion3.json file'); ap.add_argument('--view', choices=list(VIEWS), default='full'); ap.add_argument('--width', type=int, default=720); ap.add_argument('--height', type=int, default=1080)
     a = ap.parse_args()
@@ -229,6 +344,8 @@ def main():
         print(json.dumps(inspect(a.model, a.viewer)))
     elif a.mode == 'domains':
         print(json.dumps(domains(a.model, a.viewer)))
+    elif a.mode in ('showthrough', 'folds'):
+        print(json.dumps({'showthrough': showthrough, 'folds': folds}[a.mode](a.model, a.viewer)))
     else:
         if not a.output:
             ap.error('render needs an output directory')
