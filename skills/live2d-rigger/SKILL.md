@@ -50,6 +50,7 @@ Tools for getting parts right (none calls an image model):
 - A model with hair parameters but no physics: live2d_plan_hair_physics says which hair should swing, live2d_write_physics writes the chains, live2d_render_clip shows the result, live2d_adjust_physics tunes it. A held face (smile, frown) is live2d_write_expression.
 - live2d_clean_part has four steps that compare against another layer, named in other: cover_iris, remove_double_cover, match_ring_colour, match_skin. They run only when you name them.
 - In live2d_render_clip the result's view_basis says how the head view was framed; when it reads as a share of the figure, look at the first frame and pass view_box if the head is cut off.
+- To see what a change did in motion, clone the model, change the clone, and call live2d_compare_clips with both: one clip and one sheet, original left, changed right.
 - If a part fails a check, retry once with the correction wording (name the part and the failed check, tell the model not to zoom, enlarge or recentre). Keep the retry only if it passes or scores better; do not loop.
 
 If a user says a part is too big, too small, in the wrong place or covers another, use live2d_place_layer to adjust its position and scale on the common canvas without changing its art; rebuild and render the same view for comparison. The static adapter remains static.

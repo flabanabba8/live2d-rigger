@@ -1068,6 +1068,50 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "live2d_compare_clips",
+      "description": "Render two models (for example a model and its changed clone, or two builds) through the same motion with the same camera through the Cubism Core, and join them into one side-by-side clip with a six-moment contact sheet: first model left, second right. motion is standard (head turns, blinks, sway) or rest. Use it to see what a change did in motion; live2d_pose_baseline covers still poses.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string"
+          },
+          "other_model_id": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "full",
+              "upper",
+              "head"
+            ]
+          },
+          "motion": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "rest"
+            ]
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_id",
+          "other_model_id"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

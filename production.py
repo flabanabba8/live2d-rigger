@@ -801,6 +801,30 @@ class Production:
         direct=folder/'motions'/(str(name)+'.motion3.json')
         if direct.is_file()and not direct.is_symlink():return str(direct)
         raise ValueError('No motion called %s; use standard, rest or a motion name from live2d_inspect_model'%name)
+    def compare_clips(self,model_id,other_model_id,seconds=6,view='full',motion='standard',width=540,height=810):
+        """Render two models through the same motion with the same camera and join the clips side by side (first model left)."""
+        if view not in('full','upper','head')or motion not in('standard','rest')or type(seconds)not in(int,float)or not 2<=seconds<=20 or not all(type(v)is int and 240<=v<=1080 for v in(width,height)):raise ValueError('view full, upper or head; motion standard or rest; seconds 2-20; sizes 240-1080')
+        if model_id==other_model_id:raise ValueError('Name two different models (live2d_clone_model makes a copy to change)')
+        if not shutil.which('ffmpeg'):raise ValueError('ffmpeg is required')
+        p,data=self.load(model_id);q,other=self.load(other_model_id)
+        for d in(data,other):
+            if not d.get('model_path'):raise ValueError('Both models must be opened or built')
+            if d.get('build_stale'):raise ValueError('Layers or placement changed in one model; rebuild it first')
+        folder=p/'comparisons'/uuid.uuid4().hex[:12];folder.mkdir(parents=True);reports=[]
+        try:
+            for side,(root,d)in zip('ab',((p,data),(q,other))):
+                done=subprocess.run(self._bridge(d,['render',str(root/d['model_path']),str(folder/side),'--seconds',str(seconds),'--view',view,'--width',str(width),'--height',str(height),'--motion',motion]),capture_output=True,timeout=900,cwd=root,env=clean_env())
+                if done.returncode:raise RuntimeError('Rendering the %s model failed: %s'%('first' if side=='a' else 'second',done.stderr.decode(errors='replace')[-300:]))
+                reports.append(json.loads(done.stdout))
+            joined=folder/'side-by-side.mp4';sheet=folder/'contact-sheet.png'
+            subprocess.run(['ffmpeg','-v','error','-i',str(folder/'a'/'motion.mp4'),'-i',str(folder/'b'/'motion.mp4'),'-filter_complex','[0:v]pad=iw+8:ih:0:0:color=white[l];[l][1:v]hstack=inputs=2,format=yuv420p','-c:v','libx264','-crf','18',str(joined)],check=True,capture_output=True,timeout=600,env=clean_env())
+            subprocess.run(['ffmpeg','-v','error','-y','-i',str(joined),'-vf','fps=%.5f,scale=480:-2,tile=3x2:padding=14:margin=14:color=black'%(6/seconds),'-frames:v','1',str(sheet)],check=True,capture_output=True,timeout=300,env=clean_env())
+        except Exception:
+            shutil.rmtree(folder,ignore_errors=True);raise
+        a,b=reports
+        return{'video':str(joined),'contact_sheet':str(sheet),'left':{'model_id':model_id,'name':data.get('name'),'moc_sha256':a['mocSha256']},'right':{'model_id':other_model_id,'name':other.get('name'),'moc_sha256':b['mocSha256']},
+               'same_moc':a['mocSha256']==b['mocSha256'],'view_basis':[a.get('view_basis'),b.get('view_basis')],'motion':motion,'seconds':seconds,
+               'notice':'Left is the first model, right the second, same motion and frame times. Each side is framed from its own model, so a change in overall size shows as a framing change. Look at the contact sheet in the main session: six moments, left to right then top to bottom; each tile is one moment with the first model on the left of the white line and the second on the right.'}
     def render_clip(self,model_id,label,seconds=8,view='full',width=720,height=1080,motion=None,view_box=None):
         p,data=self.load(model_id)
         if view_box is not None and not(isinstance(view_box,list)and len(view_box)==3 and all(type(v)in(int,float)and abs(v)<=1e5 for v in view_box)and view_box[2]>=16):raise ValueError('view_box is [left, top, width] in canvas pixels, width at least 16')
@@ -845,6 +869,7 @@ TOOLS={
 'live2d_pose_baseline':('Guard against unintended changes. The first call renders a fixed set of still poses of the built or opened model through the Cubism Core (neutral, blink, mouth, gaze, head turns and tilts: whichever its parameters allow) and records them as the baseline. Later calls render the same poses and report exactly which ones changed, in geometry or pixels, with a before / after / difference image for each. record_again accepts the current model as the new baseline and keeps the old one. A baseline records how the model is, not that it looks right.',{**M,'record_again':{'type':'boolean'}},['model_id'],'pose_baseline'),
 'live2d_write_expression':('Write a Cubism expression (exp3.json): a held face such as a smile or a frown, as a list of parameter values. values: [{parameter, value, blend}] with blend Add (offset from what the motion sets; the default), Multiply or Overwrite. Checked against the model\u2019s real parameter ids and ranges, saved in the working copy and listed in its model3.json; expressions the model already had are kept. Not rendered: hold the same values in a keys motion and render that to look at it.',{**M,'name':S,'values':{'type':'array','items':{'type':'object'}},'fade_in':{'type':'number'},'fade_out':{'type':'number'},'note':S},['model_id','name','values'],'write_expression'),
 'live2d_write_physics':('Give swing to a model that has swing parameters (hair, ribbons, tails) but no physics file. groups: [{name, outputs: parameter ids from the root of the strand to its tip (1-6), feel: heavy|medium|quick, scale, inputs: [{parameter, type X|Angle, weight}] (left out: the head and body angles the model has)}]. Each group becomes one pendulum chain. Refuses when the model already has physics (use live2d_adjust_physics) and when a parameter is unknown or driven twice. Use live2d_plan_hair_physics first to see which hair should swing. Written to the working copy only; render a clip and look.',{**M,'groups':{'type':'array','items':{'type':'object'}},'note':S},['model_id','groups'],'write_physics'),
+'live2d_compare_clips':('Render two models (for example a model and its changed clone, or two builds) through the same motion with the same camera through the Cubism Core, and join them into one side-by-side clip with a six-moment contact sheet: first model left, second right. motion is standard (head turns, blinks, sway) or rest. Use it to see what a change did in motion; live2d_pose_baseline covers still poses.',{**M,'other_model_id':S,'seconds':{'type':'number'},'view':{'type':'string','enum':['full','upper','head']},'motion':{'type':'string','enum':['standard','rest']},'width':{'type':'integer'},'height':{'type':'integer'}},['model_id','other_model_id'],'compare_clips'),
 'live2d_configure_umamo':('Check the Java and Umamo classpaths the owner set in the plugin settings (java, umamo_classpath_file) or the LIVE2D_* environment variables. The model cannot supply paths. No installation occurs.',M,['model_id'],'configure_umamo'),
 'live2d_arrange_layers':('Arrange all imported complete layers back to front before building; list every layer name exactly once.',{**M,'names':{'type':'array','items':S}},['model_id','names'],'arrange'),
 'live2d_model_rig':('Save authored rig source, omit source for static export, or pass source=prototype-roll for experimental head roll, basic torso sway/breathing and provisional blink/gaze and mouth opening when matching parts exist. Experimental back-hair physics is included when hair is present; neither route supplies XY turns or mouth form.',{**M,'source':S,'filename':S},['model_id'],'rig'),

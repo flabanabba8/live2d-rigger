@@ -42,9 +42,9 @@ move here. Coral Idol is the published example; the male orc may be published to
 5. Workspace migrations, made generic here (2026-12-10): pose regression (`live2d_pose_baseline`, stills
    only), camera views that follow the figure (`view_box` for unnamed drawables), sidecars from data
    (`live2d_write_motion`, `live2d_write_expression`, `live2d_write_physics`, `live2d_adjust_physics`),
-   one shared Core session (`corebridge.Session`). Not migrated: the side-by-side review video of two
-   builds in the same poses with captions (the workspace's `record_*_review` scripts); motion clips in
-   the pose baseline.
+   one shared Core session (`corebridge.Session`). Side-by-side review of two builds: `live2d_compare_clips` (standard or rest motion, no captions).
+   Not migrated: a custom pose timeline with captions for that comparison; motion clips in the pose
+   baseline.
 5b. Planners added 2026-12-10 from the similar-tools survey: hair physics now has a writer; head turn
    and blink return numbers only. Turning them into a built rig needs the built-in prototype rig to compile, which it
    does not against the workspace's Umamo checkout (older than 0.4.0); that waits on step 4. The

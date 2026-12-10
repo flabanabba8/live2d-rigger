@@ -121,6 +121,10 @@ class MotionTests(unittest.TestCase):
         self.assertGreater(st['Vertices'][2]['Delay'],st['Vertices'][1]['Delay'])
         self.assertEqual(r['groups'][0]['inputs'],['ParamAngleX'])
         self.app.adjust_physics(j,output_scale=1.2)  # the written file can then be tuned like any other
+    def test_compare_clips_refuses_the_same_model_and_bad_settings(self):
+        i=self.app.open_existing('Test idol',str(self.model))['model_id']
+        with self.assertRaisesRegex(ValueError,'two different models'):self.app.compare_clips(i,i)
+        with self.assertRaisesRegex(ValueError,'motion standard or rest'):self.app.compare_clips(i,'x',motion='idle')
     def test_write_motion_works_when_the_plugin_data_folder_lives_under_dot_hermes(self):
         # a normal Hermes install keeps plugin data under ~/.hermes; the plugin's own working copy must not count as a private path
         data = self.root / '.hermes' / 'profiles' / 'p' / 'plugin-data'; data.mkdir(parents=True)
