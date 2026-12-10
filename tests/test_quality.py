@@ -308,8 +308,12 @@ class ThroughTheModelStore(unittest.TestCase):
                                                       'issues': [{'severity': 'major', 'category': 'seam', 'part': 'face', 'description': 'A seam is visible across the chin.'}]})
             self.assertFalse(verdict['passed'])
             self.assertEqual(verdict['misses_logged'], 1)
-            depths = {q['name']: q['depth'] for q in turn_plan['parts']}
-            self.assertGreater(depths['bangs'], depths['face'])  # same-point parallax is tested in test_turn
+            from quality_fixture import turn as turn_module
+            bangs = next(q for q in saved['parts'] if q['name'] == 'bangs')
+            right = next(k for k in bangs['keys'] if k['angle_x'] == 30 and k['angle_y'] == 0)
+            extra = [d[0] - (turn_module.move(x, y, saved['head'], 0.0, 30, 0, False, saved['strength'])[0] - x) for (x, y), d in zip(bangs['points'], right['delta'])]
+            self.assertGreater(max(extra), 1.0)  # somewhere on the bangs the plan moves them further than the face surface under them
+            self.assertGreaterEqual(min(extra), -0.01)  # and nowhere less
 
 
 if __name__ == '__main__':

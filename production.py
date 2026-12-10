@@ -336,7 +336,7 @@ class Production:
         folder=p/'checks';folder.mkdir(exist_ok=True);target=folder/'turn-plan.json';save(target,result)
         return {'plan':str(target),'face':face,'head':[round(v,1) for v in head],'strength':result['strength'],'safe_strength':result['safe_strength'],'face_squeeze_at_corner':result['face_squeeze_at_corner'],
                 'parts':[{'name':q['name'],'depth':q['depth'],'centre_shift_at_full_turn':q['centre_shift_at_full_turn']} for q in result['parts']],'not_planned':result['not_planned'],
-                'notice':'A plan only: displacements for a grid of points per part at the nine AngleX/AngleY key poses, for an authored rig to use as warp or mesh keyforms. The built-in prototype rig does not apply it yet. Parts listed under not_planned had no recognisable name; body parts are left out on purpose.'}
+                'notice':'A plan only: displacements for a grid of points per part at the nine AngleX/AngleY key poses, for an authored rig to use as warp or mesh keyforms. The built-in prototype rig does not apply it yet. Known limit: the face outline, ears and long hair barely move, so on its own it gives features sliding inside a still head; add the outline and ear motion by hand. Parts listed under not_planned had no recognisable name; body parts are left out on purpose.'}
     def plan_blink(self,model_id,eye_white,closed_eye=None):
         """Plan where the upper lid edge sits at each key of the eye-open parameter (eyes.py)."""
         from . import eyes
