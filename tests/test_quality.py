@@ -255,6 +255,26 @@ class ThroughTheModelStore(unittest.TestCase):
             folder, data = app.load(ident)
             self.assertEqual(json.loads((folder / 'checks/parts-report.json').read_text())['passed'], True)
             self.assertEqual(data['parts_check']['findings'], 0)
+            # clean-up tool: shift the eye by 3 px, then let the tool find and undo it
+            name = parts[2][0]
+            moved = Image.new('RGBA', SIZE, (0, 0, 0, 0))
+            moved.paste(parts[2][2], (3, 0))
+            moved.save(root / 'moved.png')
+            app.remove_layer(ident, name)
+            app.layer(ident, name, parts[2][1], str(root / 'moved.png'), 'reviewed', complete_part=True, aligned_to_reference=True)
+            self.assertFalse(app.check_parts(ident, str(root / 'reference.png'))['passed'])
+            dry = app.clean_part(ident, name, str(root / 'reference.png'), ['nudge'])
+            self.assertEqual((dry['steps'][0]['dx'], dry['applied']), (-3, False))
+            self.assertTrue(Path(dry['preview']).is_file())
+            done = app.clean_part(ident, name, str(root / 'reference.png'), apply=True)
+            self.assertTrue(done['applied'])
+            folder, data = app.load(ident)
+            row = next(l for l in data['layers'] if l['name'] == name)
+            self.assertTrue((folder / row['before_clean']['path']).is_file())
+            self.assertNotIn('parts_check', data)
+            self.assertTrue(app.check_parts(ident, str(root / 'reference.png'))['passed'])
+            with self.assertRaises(ValueError):
+                app.clean_part(ident, name, str(root / 'reference.png'), ['sharpen'])
 
 
 if __name__ == '__main__':
