@@ -106,6 +106,10 @@ What the surveyed tools agree on, back to front:
 - Mouth, minimum: the closed line, and one open "A" mouth split into cavity (mask), tongue and teeth
   (clipped) and the lip ring; plus a pout. Asking a model for the mouth interior pieces one by one
   fails often; generating one open mouth and splitting it locally is more reliable.
+- Before rigging a head turn, it helps to have three target pictures to rig toward rather than rigging
+  blind (StandRig's practice): the face at rest and at the largest turn, nod and tilt; the full body;
+  and the joints (hair roots, neck, shoulders) at their limits. They are references to compare a
+  rendered pose against, not parts. `live2d_plan_head_turn` gives starting numbers only.
 - None of those tools has an eyelid-skin part. Cubism sample models close the eye by deforming the
   lid, so whether a model here needs a lid-skin part is still open.
 
