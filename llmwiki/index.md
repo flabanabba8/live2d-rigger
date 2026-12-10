@@ -16,6 +16,9 @@ Create and rig editable Live2D characters: main-session artwork, complete review
 
 - [Setup and task guide](task-guide.md): concrete setup choices, worked flow,
   failure diagnosis and acceptance limits. Read before planning execution.
+- [Production playbook](production-playbook.md): field notes from three real models. How to split
+  art into complete parts, the source-separation gate, building a head that turns, measuring before
+  fixing, and what to show a person for review. Read before planning a new character.
 - [Official free sample models as references](references.md): which samples, official pages and archives, licence facts checked on 2026-11-10, and the fetch-and-study procedure.
 - [Registration schemas](contracts.json): exact current tool argument contracts.
 

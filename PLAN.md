@@ -13,8 +13,8 @@ move here. Coral Idol is the published example; the male orc may be published to
 
 ## Next, in order
 
-2. Move the playbook and the general wiki pages (source-separation gate, measure-first method,
-   Hiyori-style complete parts) into `llmwiki/`, without personal or machine notes.
+2. (Done 2026-12-10: `llmwiki/production-playbook.md`.) Still to move: the per-region reference
+   studies (eyes and brows, nose, mouth, cheek and chin, ears) once rewritten without private notes.
 3. Publish the examples as GitHub Release assets, not in the git tree: Hermes installs clone the
    pinned commit, `CoralIdol.moc3` is 339 MB (183 MB compressed) and GitHub refuses files over
    100 MB. In the tree: a short `examples/README.md` with checksums and the licence.
